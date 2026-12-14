@@ -3046,7 +3046,7 @@ function startHTML() {
     '<p>Owner app. Customers, bills, dues, stock and staff, all saved in the shop\'s Google Sheet.</p>' +
     (HOH.mock ? '<div class="tiny muted" style="margin-bottom:14px">Test mode - sample data, nothing is saved.</div>' : '') +
     '<div class="field" style="width:100%;text-align:left"><label>Shop PIN</label>' +
-    '<input id="hoh-pin" inputmode="numeric" autocomplete="off" placeholder="Same PIN as the old app" style="letter-spacing:.35em;text-align:center"></div>' +
+    '<input id="hoh-pin" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Same PIN as the old app" style="letter-spacing:.2em;text-align:center"></div>' +
     '<button class="btn btn-gold btn-full" data-act="hoh-open"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Opening...' : 'Open shop') + '</button>' +
     '<p class="tiny muted" id="hoh-pinerr" style="margin-top:14px;color:var(--red)">' + (HOH.err || '') + '</p>' +
     '</div>';
@@ -3834,4 +3834,4 @@ hohBoot();
 
 </script>
 </body>
-</html>
+    </html>
