@@ -21,14 +21,19 @@ jobs:
         run: |
           mkdir -p android/app/src/main/java/com/houseofhair/ownerapp2 android/app/src/main/res/values android/app/src/main/res/xml android/app/src/main/res/mipmap-xxhdpi android/keystore
           cat > android/settings.gradle <<'G1'
-          rootProject.name = 'HouseOfHairOwner'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "HouseOfHairOwner"
+          include ':app'
           G1
           cat > android/build.gradle <<'G2'
-          buildscript {
-              repositories { google(); mavenCentral() }
-              dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
           }
-          allprojects { repositories { google(); mavenCentral() } }
           G2
           cat > android/gradle.properties <<'G3'
           org.gradle.jvmargs=-Xmx2048m
