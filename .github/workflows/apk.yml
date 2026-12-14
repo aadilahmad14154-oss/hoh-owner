@@ -411,3 +411,5 @@ jobs:
           name: House of Hair APK ${{ github.run_number }}
           body: "versionCode ${{ github.run_number }}"
           files: android/app/build/outputs/apk/debug/app-debug.apk
+
+# retry 1302
