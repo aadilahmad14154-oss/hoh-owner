@@ -2697,7 +2697,7 @@ function hohBuildDB() {
       var sid = hohStaffIdByName(parsed.staff);
       no += 1;
       bills.push({
-        id: 'v' + r.id, sheetId: r.id, no: no, customerId: c.id, date: d,
+        id: 'v' + r.id, sheetId: r.id, rowName: String(r.name || ''), no: no, customerId: c.id, date: d,
         ts: d + 'T' + (r.time || '00:00'), items: parsed.items,
         total: amount, paid: paid, discount: Number(r.discount) || 0,
         servedBy: sid, servedByName: parsed.staff || '', mode: (Number(r.udhaar) > 0 ? 'due' : 'cash'),
@@ -2812,7 +2812,7 @@ function saveBill() {
   var gross = sumBy(d.items, function (i) { return i.price * i.qty; });
   var total = Math.max(0, gross - (d.discount || 0));
   var payload = {
-    name: c ? c.name : 'Walk-in',
+    name: d.rowName || (c ? c.name : 'Walk-in'),
     phone: c ? (c.phone || '') : '',
     amount: gross,
     paid: d.mode === 'due' ? 0 : total,
@@ -2852,7 +2852,7 @@ function deleteBill(id) {
       (c ? ' and ' + c.name + "'s history" : '') + '. It is deleted from the shop sheet too. This cannot be undone.',
     ok: 'Delete visit',
     run: function () {
-      hohPost({ action: 'delvisit', id: b.sheetId, name: c ? c.name : b.servedByName }).then(function (r) {
+      hohPost({ action: 'delvisit', id: b.sheetId, name: b.rowName || (c ? c.name : b.servedByName) }).then(function (r) {
         if (!r || !r.ok) { toast('Not deleted - try again'); return; }
         hohSync({ force: true }).then(function () {
           if (c) go('customer', c.id); else go('home');
@@ -2866,7 +2866,7 @@ function editBill(id) {
   var b = DB.bills.filter(function (x) { return x.id === id; })[0];
   if (!b) { toast('Bill not found'); return; }
   UI.bill = {
-    id: b.id, sheetId: b.sheetId, customerId: b.customerId,
+    id: b.id, sheetId: b.sheetId, rowName: b.rowName || '', customerId: b.customerId,
     items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: false }; }),
     servedBy: b.servedBy || (DB.staff[0] || {}).id || '',
     mode: b.mode, discount: b.discount || 0, packSubId: ''
@@ -3834,4 +3834,4 @@ hohBoot();
 
 </script>
 </body>
-</html>
+  </html>
