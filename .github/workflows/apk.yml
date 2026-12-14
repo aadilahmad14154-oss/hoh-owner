@@ -1,0 +1,410 @@
+name: Build House of Hair APK
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Write Android project
+        run: |
+          mkdir -p app/src/main/java/com/houseofhair/ownerapp2 app/src/main/res/values app/src/main/res/xml app/src/main/res/mipmap-xxhdpi keystore
+          cat > settings.gradle <<'G1'
+          rootProject.name = 'HouseOfHairOwner'
+          G1
+          cat > build.gradle <<'G2'
+          buildscript {
+              repositories { google(); mavenCentral() }
+              dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
+          }
+          allprojects { repositories { google(); mavenCentral() } }
+          G2
+          cat > gradle.properties <<'G3'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          G3
+          cat > app/build.gradle <<'G4'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.houseofhair.ownerapp2'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.houseofhair.ownerapp2'
+                  minSdk 23
+                  targetSdk 34
+                  versionCode (project.hasProperty('vc') ? project.property('vc').toInteger() : 1)
+                  versionName '1.0.' + versionCode
+              }
+              signingConfigs {
+                  fixed {
+                      storeFile file('../keystore/sa-studio.jks')
+                      storePassword 'sastudio2026'
+                      keyAlias 'sastudio'
+                      keyPassword 'sastudio2026'
+                  }
+              }
+              buildTypes {
+                  debug { signingConfig signingConfigs.fixed }
+                  release { signingConfig signingConfigs.fixed; minifyEnabled false }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'androidx.webkit:webkit:1.8.0'
+          }
+          G4
+          cat > app/src/main/AndroidManifest.xml <<'X1'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <queries>
+                  <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+                  <intent><action android:name="android.intent.action.GET_CONTENT" /><data android:mimeType="image/*" /></intent>
+              </queries>
+              <application
+                  android:allowBackup="true"
+                  android:enableOnBackInvokedCallback="false"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/AppTheme">
+                  <activity
+                      android:name=".MainActivity"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
+              </application>
+          </manifest>
+          X1
+          cat > app/src/main/res/values/strings.xml <<'X2'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">House of Hair</string>
+          </resources>
+          X2
+          cat > app/src/main/res/values/styles.xml <<'X3'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+                  <item name="android:windowBackground">#f4f1e7</item>
+                  <item name="android:statusBarColor">#f4f1e7</item>
+                  <item name="android:windowLightStatusBar">true</item>
+              </style>
+          </resources>
+          X3
+          cat > app/src/main/res/xml/file_paths.xml <<'X4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <external-path name="camera" path="." />
+              <cache-path name="cache" path="." />
+          </paths>
+          X4
+          cat > app/src/main/java/com/houseofhair/ownerapp2/MainActivity.java <<'J1'
+          package com.houseofhair.ownerapp2;
+
+          import android.Manifest;
+          import android.content.ActivityNotFoundException;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import androidx.core.content.FileProvider;
+          import androidx.webkit.WebViewAssetLoader;
+
+          import java.io.File;
+          import java.util.Locale;
+
+          public class MainActivity extends AppCompatActivity {
+
+              private static final int REQ_FILE = 1001;
+              private static final int REQ_CAMERA = 1002;
+
+              private WebView web;
+              private ValueCallback<Uri[]> fileCallback;
+              private WebChromeClient.FileChooserParams lastParams;
+              private Uri cameraUri;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                          .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                          .build();
+
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.getSettings().setDatabaseEnabled(true);
+                  web.getSettings().setSupportZoom(false);
+                  web.getSettings().setTextZoom(100);
+                  web.getSettings().setUserAgentString(web.getSettings().getUserAgentString() + " HoHOwnerApp/1.0");
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          return routeNavigation(request.getUrl(), request.isForMainFrame());
+                      }
+
+                      @Override
+                      @SuppressWarnings("deprecation")
+                      public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                          return routeNavigation(Uri.parse(url), true);
+                      }
+
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                          return loader.shouldInterceptRequest(request.getUrl());
+                      }
+                  });
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                                       FileChooserParams params) {
+                          if (fileCallback != null) {
+                              fileCallback.onReceiveValue(null);
+                          }
+                          fileCallback = callback;
+                          lastParams = params;
+                          cameraUri = null;
+
+                          if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                                  == PackageManager.PERMISSION_GRANTED) {
+                              openChooser(true);
+                          } else {
+                              ActivityCompat.requestPermissions(MainActivity.this,
+                                      new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                          }
+                          return true;
+                      }
+                  });
+
+                  setContentView(web);
+                  web.loadUrl("https://aadilahmad14154-oss.github.io/hoh-owner/");
+              }
+
+              private boolean routeNavigation(Uri uri, boolean mainFrame) {
+                  String scheme = uri.getScheme();
+                  if (scheme == null) return true;
+                  scheme = scheme.toLowerCase(Locale.ROOT);
+                  boolean webLink = "https".equals(scheme) || "http".equals(scheme);
+                  boolean whatsAppLink = webLink && "wa.me".equalsIgnoreCase(uri.getHost());
+                  if (webLink && !whatsAppLink) return false;
+                  if (!mainFrame) return true;
+
+                  Uri target = uri.normalizeScheme();
+                  switch (scheme) {
+                      case "tel":
+                          openExternal(new Intent(Intent.ACTION_DIAL, target), "No phone app is available.");
+                          break;
+                      case "sms":
+                      case "smsto":
+                      case "mailto":
+                          openExternal(new Intent(Intent.ACTION_SENDTO, target), "No app can open this link.");
+                          break;
+                      case "upi":
+                          openExternal(new Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE),
+                                  "No UPI app is available.");
+                          break;
+                      case "whatsapp":
+                          openExternal(new Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE),
+                                  "WhatsApp is not available on this device.");
+                          break;
+                      case "https":
+                      case "http":
+                          // Send the same number and draft to WhatsApp without letting its redirect enter the WebView.
+                          String path = uri.getPath();
+                          String phone = path == null ? "" : path.replaceFirst("^/", "");
+                          if (phone.isEmpty() || phone.matches("[0-9]{7,15}")) {
+                              Uri.Builder draft = Uri.parse("whatsapp://send").buildUpon();
+                              if (!phone.isEmpty()) draft.appendQueryParameter("phone", phone);
+                              String text = uri.getQueryParameter("text");
+                              if (text != null) draft.appendQueryParameter("text", text);
+                              if (openExternal(new Intent(Intent.ACTION_VIEW, draft.build())
+                                      .addCategory(Intent.CATEGORY_BROWSABLE), null)) break;
+                          }
+                          openExternal(new Intent(Intent.ACTION_VIEW, target).addCategory(Intent.CATEGORY_BROWSABLE),
+                                  "No browser is available to open WhatsApp.");
+                          break;
+                      default:
+                          // Do not open arbitrary schemes or parse externally supplied intent: URLs.
+                          break;
+                  }
+                  return true;
+              }
+
+              private boolean openExternal(Intent intent, String unavailableMessage) {
+                  try {
+                      startActivity(intent);
+                      return true;
+                  } catch (ActivityNotFoundException | SecurityException e) {
+                      if (unavailableMessage != null) {
+                          Toast.makeText(this, unavailableMessage, Toast.LENGTH_SHORT).show();
+                      }
+                      return false;
+                  }
+              }
+
+              private void openChooser(boolean withCamera) {
+                  Intent content;
+                  try {
+                      content = lastParams != null ? lastParams.createIntent()
+                              : new Intent(Intent.ACTION_GET_CONTENT).setType("image/*");
+                  } catch (Exception e) {
+                      content = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*");
+                  }
+                  content.addCategory(Intent.CATEGORY_OPENABLE);
+
+                  Intent capture = null;
+                  if (withCamera) {
+                      try {
+                          File dir = new File(getCacheDir(), "photos");
+                          if (!dir.exists()) dir.mkdirs();
+                          File f = File.createTempFile("sa_photo_", ".jpg", dir);
+                          cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
+                          capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                          capture.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+                          capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      } catch (Exception e) {
+                          capture = null;
+                          cameraUri = null;
+                      }
+                  }
+
+                  Intent chooser = Intent.createChooser(content, "Add photo");
+                  if (capture != null) {
+                      chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{capture});
+                  }
+                  startActivityForResult(chooser, REQ_FILE);
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+                  super.onRequestPermissionsResult(requestCode, permissions, results);
+                  if (requestCode != REQ_CAMERA) return;
+                  boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+                  if (granted) {
+                      openChooser(true);
+                  } else {
+                      Toast.makeText(this, "Camera is off for this app - you can still pick a photo from the gallery",
+                              Toast.LENGTH_LONG).show();
+                      jsToast("Camera is off - pick from gallery, or allow Camera in Settings > Apps > SA Studio");
+                      openChooser(false);
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  if (requestCode != REQ_FILE) {
+                      super.onActivityResult(requestCode, resultCode, data);
+                      return;
+                  }
+                  Uri[] result = null;
+                  if (resultCode == RESULT_OK) {
+                      if (data != null && data.getData() != null) {
+                          result = new Uri[]{data.getData()};
+                      } else if (cameraUri != null) {
+                          result = new Uri[]{cameraUri};
+                      }
+                  }
+                  if (fileCallback != null) {
+                      fileCallback.onReceiveValue(result);
+                      fileCallback = null;
+                  }
+                  cameraUri = null;
+              }
+
+              private void jsToast(final String msg) {
+                  if (web == null) return;
+                  String safe = msg.replace("'", "\\'");
+                  web.post(new Runnable() {
+                      @Override
+                      public void run() {
+                          web.evaluateJavascript("try{toast('" + safe + "')}catch(e){}", null);
+                      }
+                  });
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web == null) {
+                      finish();
+                      return;
+                  }
+                  // Let the web app decide: it closes a sheet, steps back one screen,
+                  // and only reports "not handled" when it is already at the Home root.
+                  web.evaluateJavascript(
+                          "(function(){try{return (window.SAHandleBack&&window.SAHandleBack())?'1':'0'}catch(e){return '0'}})()",
+                          new ValueCallback<String>() {
+                              @Override
+                              public void onReceiveValue(String value) {
+                                  if (value == null || !value.contains("1")) {
+                                      finish();
+                                  }
+                              }
+                          });
+              }
+          }
+          J1
+          echo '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' | base64 -d > app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          echo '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' | base64 -d > keystore/sa-studio.jks
+          file app/src/main/res/mipmap-xxhdpi/ic_launcher.png keystore/sa-studio.jks
+      - name: Build APK
+        run: |
+          gradle wrapper --gradle-version 8.7
+          ./gradlew assembleDebug --no-daemon -Pvc=${{ github.run_number }}
+      - name: Show signing certificate
+        run: keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep -i "SHA256" || true
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: House of Hair APK ${{ github.run_number }}
+          body: "versionCode ${{ github.run_number }}"
+          files: android/app/build/outputs/apk/debug/app-debug.apk
