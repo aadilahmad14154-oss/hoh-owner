@@ -653,22 +653,6 @@ function askConfirm(o) {
     '<button class="btn btn-danger btn-full" data-act="confirm-yes">' + esc(o.ok || 'Delete') + '</button>' +
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
 }
-function recalcPatchDue(cid) {
-  var c = cust(cid);
-  if (!c) return;
-  var list = customerBills(cid).filter(function (b) { return b.hasPatch; });
-  list.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
-  if (!list.length) { c.patchDue = ''; return; }
-  var days = 0;
-  list[0].items.forEach(function (i) {
-    if (i.kind !== 'service' || i.cat !== 'patch') return;
-    var sv = DB.services.filter(function (x) { return x.id === i.refId; })[0];
-    if (sv && sv.dueDays) days = Math.max(days, sv.dueDays);
-  });
-  if (!days) days = 30;
-  var d = parseD(list[0].date); d.setDate(d.getDate() + days);
-  c.patchDue = isoOf(d);
-}
 function billNo(b) { return 'HoH-' + String(b.no || 0).padStart(4, '0'); }
 
 /* ---------------- icons ---------------- */
@@ -776,17 +760,6 @@ function startHTML() {
 }
 
 /* ---------------- home ---------------- */
-function patchReminders() {
-  var t = todayISO();
-  return DB.customers.filter(function (c) { return !!c.patchDue; })
-    .map(function (c) {
-      var b = customerBills(c.id).filter(function (x) { return x.hasPatch; })[0];
-      return { c: c, left: daysBetween(t, c.patchDue), amt: b ? billTotal(b) : 0 };
-    })
-    .filter(function (x) { return x.left <= 7; })
-    .sort(function (a, b) { return a.left - b.left; })
-    .slice(0, 3);
-}
 function homeHTML() {
   var t = todayISO();
   var tb = billsOn(t);
@@ -794,7 +767,6 @@ function homeHTML() {
   var due = dueCustomers();
   var low = lowStock();
   var visits = tb.slice().sort(function (a, b) { return a.ts < b.ts ? 1 : -1; });
-  var rem = patchReminders();
   var h = '<div class="hd">' +
     '<img class="logo" src="' + HOHLOGO + '" alt="House of Hair">' +
     '<div class="hd-txt"><div class="hd-title">House of Hair</div>' +
@@ -850,20 +822,6 @@ function homeHTML() {
   });
   h += '</div></div>';
 
-  h += '<div class="sect"><span class="label">Patch reminder</span>' +
-    '<button class="link-gold" data-act="go" data-route="due">View all</button></div>';
-  h += '<div class="wrap"><div class="list">';
-  if (!rem.length) h += '<div class="empty">No patch changes due.</div>';
-  rem.forEach(function (x) {
-    var left = x.left;
-    var when = left < 0 ? (Math.abs(left) + (Math.abs(left) === 1 ? ' day late' : ' days late')) : (left === 0 ? 'today' : (left + (left === 1 ? ' day left' : ' days left')));
-    h += '<button class="row" data-act="opencust" data-id="' + x.c.id + '">' +
-      '<span class="av">' + initials(x.c.name) + '</span>' +
-      '<span class="row-main"><span class="row-name">' + esc(x.c.name) + '</span>' +
-      '<span class="row-sub">Patch change ' + fmtD(x.c.patchDue) + ' &middot; ' + when + '</span></span>' +
-      '<span class="row-right"><span class="row-amt gold">' + money(x.amt) + '</span></span></button>';
-  });
-  h += '</div></div>';
   return h;
 }
 function modeLabel(m) { return m === 'cash' ? 'Cash' : m === 'upi' ? 'UPI' : m === 'part' ? 'Part paid' : 'Payment due'; }
@@ -903,7 +861,6 @@ function customersHTML() {
   list.forEach(function (c) {
     var last = customerBills(c.id)[0];
     var sub = (c.phone || 'no number') + ' &middot; ' + (c.type === 'patch' ? 'Patch' : 'Salon') + ' &middot; ' + (last ? fmtD(last.date) : 'no visit yet');
-    if (c.patchDue) sub = (c.phone || 'no number') + ' &middot; Patch change ' + fmtD(c.patchDue);
     h += '<button class="row" data-act="opencust" data-id="' + c.id + '">' +
       '<span class="av">' + initials(c.name) + '</span>' +
       '<span class="row-main"><span class="row-name">' + esc(c.name) + '</span>' +
@@ -952,13 +909,11 @@ function customerHTML(id) {
       '<div class="tiny muted" style="margin-top:12px">Started ' + fmtD3(csub.startDate) + ' &middot; paid ' + money(csub.price) + ' &middot; valid till ' + fmtD3(csub.renewDate) + '</div>' +
       '</div></div>';
   }
-  h += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:12px">' +
+  h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">' +
     '<div class="card accent" style="padding:14px"><div class="label" style="font-size:9.5px">Total paid</div>' +
     '<div style="font-size:19px;font-weight:800;margin-top:6px">' + money(paid) + '</div></div>' +
     '<div class="card accent' + (due > 0 ? ' tint' : '') + '" style="padding:14px"><div class="label" style="font-size:9.5px">Payment due</div>' +
     '<div style="font-size:19px;font-weight:800;margin-top:6px">' + money(due) + '</div></div>' +
-    '<div class="card accent" style="padding:14px"><div class="label" style="font-size:9.5px">Patch due</div>' +
-    '<div style="font-size:19px;font-weight:800;margin-top:6px">' + (c.patchDue ? fmtD(c.patchDue) : '-') + '</div></div>' +
     '</div></div>';
 
   h += '<div class="sect"><span class="label">Visit history</span>' +
@@ -987,7 +942,7 @@ function customerHTML(id) {
     '<input data-inp="note" data-id="' + c.id + '" value="' + esc(c.note || '') + '" placeholder="e.g. patch loose, more glue next time" style="width:100%;background:none;border:0;outline:none;color:var(--text);font-size:15px">' +
     '</div></div>';
 
-  h += '<div class="foot"><div style="flex:1"><div class="k">Patch due</div><div class="v">' + (c.patchDue ? fmtD(c.patchDue) : '-') + '</div></div>' +
+  h += '<div class="foot"><div style="flex:1"></div>' +
     '<button class="btn btn-gold" data-act="newbill-cust" data-id="' + c.id + '">New bill</button></div>';
   return h;
 }
@@ -1195,7 +1150,6 @@ function saveBill() {
     eb.discount = d.discount || 0;
     eb.packSubId = d.packSubId || '';
     eb.hasPatch = d.items.some(function (i) { return i.kind === 'service' && i.cat === 'patch'; });
-    recalcPatchDue(eb.customerId);
     if (save()) { UI.bill = null; go('saved', eb.id); toast('Bill updated'); }
     return;
   }
@@ -1212,18 +1166,6 @@ function saveBill() {
     var p = DB.products.filter(function (x) { return sameId(x.id, i.refId); })[0];
     if (p) p.qty = Math.max(0, p.qty - i.qty);
   });
-  if (hasPatch && c) {
-    var days = 0;
-    d.items.forEach(function (i) {
-      if (i.kind === 'service' && i.cat === 'patch') {
-        var sv = DB.services.filter(function (s) { return s.id === i.refId; })[0];
-        if (sv && sv.dueDays) days = Math.max(days, sv.dueDays);
-      }
-    });
-    if (!days) days = 30;
-    var nd = new Date(); nd.setDate(nd.getDate() + days);
-    c.patchDue = isoOf(nd);
-  }
   if (bill.packSubId) {
     var ps = subById(bill.packSubId);
     if (ps && subLeft(ps) > 0) ps.used = Math.min(ps.visits, ps.used + 1);
@@ -1348,7 +1290,6 @@ function deleteBill(id) {
         var ps = subById(b.packSubId);
         if (ps && ps.used > 0) ps.used -= 1;
       }
-      if (b.customerId) recalcPatchDue(b.customerId);
       save();
       if (b.customerId && cust(b.customerId)) go('customer', b.customerId);
       else go('home');
@@ -1390,7 +1331,6 @@ function sheetEditCustomer(cid) {
     '<div class="field"><label>Mobile</label><input id="ec-phone" inputmode="numeric" value="' + esc(c.phone || '') + '"></div>' +
     '<div class="field"><label>Type</label><select id="ec-type"><option value="patch"' + (c.type === 'patch' ? ' selected' : '') + '>Patch</option><option value="salon"' + (c.type === 'salon' ? ' selected' : '') + '>Salon</option></select></div>' +
     '<div class="field"><label>Patch size</label><input id="ec-size" value="' + esc(c.patchSize || '') + '" placeholder="e.g. French lace 8x10"></div>' +
-    '<div class="field"><label>Patch due date</label><input id="ec-due" type="date" value="' + (c.patchDue || '') + '"></div>' +
     '<div class="field"><label>Note</label><input id="ec-note" value="' + esc(c.note || '') + '" placeholder="e.g. patch loose, more glue next time"></div>' +
     '<button class="btn btn-gold btn-full" data-act="save-edit-customer" data-id="' + c.id + '">Save changes</button>' +
     '<div class="spacer"></div><button class="btn btn-full" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="none">Delete this customer</button>' +
@@ -1405,7 +1345,6 @@ function saveEditCustomer(cid) {
   c.phone = ($id('ec-phone').value || '').replace(/\D/g, '').slice(-10);
   c.type = $id('ec-type').value;
   c.patchSize = ($id('ec-size').value || '').trim();
-  c.patchDue = $id('ec-due').value || '';
   c.note = ($id('ec-note').value || '').trim();
   save();
   closeSheet();
@@ -1854,7 +1793,7 @@ function settingsHTML() {
   DB.services.forEach(function (s) {
     h += '<button class="row" data-act="edit-service" data-id="' + s.id + '"><span class="row-main">' +
       '<span class="row-name" style="font-size:15px">' + esc(s.name) + '</span>' +
-      '<span class="row-sub">' + (s.cat === 'patch' ? 'Patch' : 'Salon') + (s.dueDays ? ' &middot; due in ' + s.dueDays + ' days' : '') + '</span></span>' +
+      '<span class="row-sub">' + (s.cat === 'patch' ? 'Patch' : 'Salon') + '' + '</span></span>' +
       '<span class="row-right"><span class="row-amt">' + money(s.price) + '</span></span></button>';
   });
   h += '</div></div>';
@@ -3841,7 +3780,6 @@ function homeHTML() {
   var sact = activeSubs();
   var ssoon = renewingThisWeek();
   var visits = tb.slice().sort(function (a, b) { return a.ts < b.ts ? 1 : -1; });
-  var rem = patchReminders();
 
   var h = '<div class="hd">' +
     '<img class="logo" src="' + HOHLOGO + '" alt="House of Hair">' +
@@ -3903,20 +3841,6 @@ function homeHTML() {
   });
   h += '</div></div>';
 
-  h += '<div class="sect"><span class="label">Patch reminder</span>' +
-    '<button class="link-gold" data-act="go" data-route="due">View all</button></div>';
-  h += '<div class="wrap"><div class="list">';
-  if (!rem.length) h += '<div class="empty">No patch changes due.</div>';
-  rem.forEach(function (x) {
-    var left = x.left;
-    var when = left < 0 ? (Math.abs(left) + ' days late') : (left === 0 ? 'today' : left + ' days left');
-    h += '<button class="row" data-act="opencust" data-id="' + x.c.id + '">' +
-      '<span class="av">' + initials(x.c.name) + '</span>' +
-      '<span class="row-main"><span class="row-name">' + esc(x.c.name) + '</span>' +
-      '<span class="row-sub">Patch change ' + fmtD(x.c.patchDue) + ' &middot; ' + when + '</span></span>' +
-      '<span class="row-right"><span class="row-amt gold">' + money(x.amt) + '</span></span></button>';
-  });
-  h += '</div></div>';
   return h;
 }
 
@@ -4486,7 +4410,7 @@ function settingsHTML() {
   DB.services.forEach(function (s) {
     h += '<button class="row" data-act="edit-service" data-id="' + s.id + '"><span class="row-main">' +
       '<span class="row-name" style="font-size:15px">' + esc(s.name) + '</span>' +
-      '<span class="row-sub">' + (s.cat === 'patch' ? 'Patch' : s.cat === 'sell' ? 'Product sell' : 'Salon') + (s.dueDays ? ' &middot; due in ' + s.dueDays + ' days' : '') + '</span></span>' +
+      '<span class="row-sub">' + (s.cat === 'patch' ? 'Patch' : s.cat === 'sell' ? 'Product sell' : 'Salon') + '' + '</span></span>' +
       '<span class="row-right"><span class="row-amt">' + money(s.price) + '</span></span></button>';
   });
   h += '</div></div>';
