@@ -4294,18 +4294,33 @@ function staffHTML() {
   h += '</div></div>';
 
   h += '<div class="sect"><span class="label">Work log</span><span class="tiny muted">' + logRows.length + '</span></div>';
-  h += '<div class="wrap"><div class="list">';
-  if (!logRows.length) h += '<div class="empty">Nothing logged this month. Tap + Log work.</div>';
-  logRows.slice().reverse().forEach(function (x) {
-    var cl = hohStaffClient(x);
-    h += '<div class="row"><span class="row-main"><span class="row-name" style="font-size:15px">' + esc(x.staff) + ' &middot; ' + esc(x.service) + '</span>' +
-      '<span class="row-sub">' + (cl.name ? esc(cl.name) + (cl.phone ? ' &middot; ' + esc(cl.phone) : '') + '<br>' : '') +
-      hohD(x.date) + ' &middot; ' + money(x.amount) + ' at ' + x.rate + '%</span></span>' +
-      '<span class="row-right" style="display:flex;align-items:center;gap:10px"><span class="row-amt">' + money(x.commission) + '</span>' +
-      '<button class="icon-btn" style="width:38px;height:38px;border-radius:12px" data-act="hoh-edit-work" data-id="' + esc(x.id) + '" aria-label="Edit entry">' + IC.pencil + '</button>' +
-      '<button class="icon-btn" style="width:38px;height:38px;border-radius:12px" data-act="hoh-del-work" data-id="' + esc(x.id) + '" data-staff="' + esc(x.staff) + '" aria-label="Delete entry">' + IC.trash + '</button></span></div>';
+  /* newest day at the top, oldest at the bottom, one heading per day */
+  var byDate = {};
+  logRows.forEach(function (r) {
+    var d = String(r.date || '').slice(0, 10);
+    (byDate[d] || (byDate[d] = [])).push(r);
   });
-  h += '</div></div>';
+  var datesDesc = Object.keys(byDate).sort().reverse();
+  h += '<div class="wrap">';
+  if (!logRows.length) h += '<div class="list"><div class="empty">Nothing logged this month. Tap + Log work.</div></div>';
+  datesDesc.forEach(function (d) {
+    var dayRows = byDate[d].slice().sort(function (a, b) { return Number(b.id) - Number(a.id); });
+    var dayComm = dayRows.reduce(function (t, r) { return t + (Number(r.commission) || 0); }, 0);
+    h += '<div class="sect" style="margin-left:0;margin-right:0"><span class="label">' + hohD(d) + '</span>' +
+      '<span class="tiny muted">' + dayRows.length + ' kaam &middot; ' + money(dayComm) + '</span></div>';
+    h += '<div class="list">';
+    dayRows.forEach(function (x) {
+      var cl = hohStaffClient(x);
+      h += '<div class="row"><span class="row-main"><span class="row-name" style="font-size:15px">' + esc(x.staff) + ' &middot; ' + esc(x.service) + '</span>' +
+        '<span class="row-sub">' + (cl.name ? esc(cl.name) + (cl.phone ? ' &middot; ' + esc(cl.phone) : '') + '<br>' : '') +
+        money(x.amount) + ' at ' + x.rate + '%</span></span>' +
+        '<span class="row-right" style="display:flex;align-items:center;gap:10px"><span class="row-amt">' + money(x.commission) + '</span>' +
+        '<button class="icon-btn" style="width:38px;height:38px;border-radius:12px" data-act="hoh-edit-work" data-id="' + esc(x.id) + '" aria-label="Edit entry">' + IC.pencil + '</button>' +
+        '<button class="icon-btn" style="width:38px;height:38px;border-radius:12px" data-act="hoh-del-work" data-id="' + esc(x.id) + '" data-staff="' + esc(x.staff) + '" aria-label="Delete entry">' + IC.trash + '</button></span></div>';
+    });
+    h += '</div>';
+  });
+  h += '</div>';
 
   var miss = audit.noStaff;
   var fixable = audit.dups.length + audit.missing.length;
