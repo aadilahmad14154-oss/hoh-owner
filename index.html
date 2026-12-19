@@ -1941,7 +1941,6 @@ function sheetService(serviceId) {
     '<div class="field"><label>Name</label><input id="sv-name" value="' + esc(s.name) + '"></div>' +
     '<div class="field"><label>Price</label><input id="sv-price" inputmode="numeric" value="' + s.price + '"></div>' +
     '<div class="field"><label>Type</label><select id="sv-cat"><option value="patch"' + (s.cat === 'patch' ? ' selected' : '') + '>Patch</option><option value="salon"' + (s.cat === 'salon' ? ' selected' : '') + '>Salon</option></select></div>' +
-    '<div class="field"><label>Next patch due after (days)</label><input id="sv-days" inputmode="numeric" value="' + (s.dueDays || 0) + '"></div>' +
     '<button class="btn btn-gold btn-full" data-act="save-service" data-id="' + s.id + '">Save</button>' +
     (serviceId ? '<div class="spacer"></div><button class="btn btn-full" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="del-service" data-id="' + s.id + '">Delete service</button>' : '') +
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
@@ -2458,7 +2457,7 @@ var ACTIONS = {
   'save-service': function (el) {
     var name = ($id('sv-name').value || '').trim();
     if (!name) { toast('Enter a name'); return; }
-    var obj = { name: name, price: Number(($id('sv-price').value || '').replace(/\D/g, '')) || 0, cat: $id('sv-cat').value, dueDays: Number($id('sv-days').value) || 0 };
+    var obj = { name: name, price: Number(($id('sv-price').value || '').replace(/\D/g, '')) || 0, cat: $id('sv-cat').value };
     if (el.dataset.id) {
       var s = DB.services.filter(function (x) { return x.id === el.dataset.id; })[0];
       for (var k in obj) s[k] = obj[k];
@@ -3153,19 +3152,6 @@ function hohBuildDB() {
   if (plist.length) db.products = plist;
   db.buyList = (HOH.buy || []).map(function (b) { return { id: b.id, name: b.name, qty: b.qty, done: !!b.done }; });
 
-  db.customers.forEach(function (c) {
-    var pb = bills.filter(function (b) { return b.customerId === c.id && b.hasPatch; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })[0];
-    if (!pb) return;
-    var days = 0;
-    pb.items.forEach(function (i) {
-      if (i.kind !== 'service' || i.cat !== 'patch') return;
-      var s = db.services.filter(function (x) { return x.id === i.refId; })[0];
-      if (s && s.dueDays) days = Math.max(days, s.dueDays);
-    });
-    if (!days) days = 30;
-    var dd = parseD(pb.date); dd.setDate(dd.getDate() + days);
-    c.patchDue = isoOf(dd);
-  });
   DB = db;
 }
 
