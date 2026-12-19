@@ -1028,9 +1028,11 @@ function moneySigned(n) {
   var v = Math.round(Number(n) || 0);
   return (v < 0 ? '\u2212' : '') + money(Math.abs(v));
 }
+/* the sheet sends row ids as numbers, the page sends them back as text */
+function sameId(a, b) { return String(a) === String(b); }
 function itemIndex(d, kind, refId) {
   for (var i = 0; i < d.items.length; i++) {
-    if (d.items[i].kind === kind && d.items[i].refId === refId) return i;
+    if (d.items[i].kind === kind && sameId(d.items[i].refId, refId)) return i;
   }
   return -1;
 }
@@ -1072,7 +1074,7 @@ function billHTML() {
   });
   h += '</div>';
 
-  h += '<div class="sect"><span class="label">Products</span>' +
+  h += '<div class="sect"><span class="label">Products (Bikri)</span>' +
     '<button class="link-gold" data-act="go" data-route="stock">Stock</button></div><div class="chips">';
   DB.products.forEach(function (p) {
     var i = itemIndex(d, 'product', p.id);
@@ -1169,12 +1171,12 @@ function saveBill() {
     if (!eb) { toast('Bill not found'); return; }
     eb.items.forEach(function (i) {
       if (i.kind !== 'product') return;
-      var op = DB.products.filter(function (x) { return x.id === i.refId; })[0];
+      var op = DB.products.filter(function (x) { return sameId(x.id, i.refId); })[0];
       if (op) op.qty += i.qty;
     });
     d.items.forEach(function (i) {
       if (i.kind !== 'product') return;
-      var np = DB.products.filter(function (x) { return x.id === i.refId; })[0];
+      var np = DB.products.filter(function (x) { return sameId(x.id, i.refId); })[0];
       if (np) np.qty = Math.max(0, np.qty - i.qty);
     });
     var oldPack = eb.packSubId || '';
@@ -1207,7 +1209,7 @@ function saveBill() {
   DB.bills.push(bill);
   d.items.forEach(function (i) {
     if (i.kind !== 'product') return;
-    var p = DB.products.filter(function (x) { return x.id === i.refId; })[0];
+    var p = DB.products.filter(function (x) { return sameId(x.id, i.refId); })[0];
     if (p) p.qty = Math.max(0, p.qty - i.qty);
   });
   if (hasPatch && c) {
@@ -1339,7 +1341,7 @@ function deleteBill(id) {
       DB.bills = DB.bills.filter(function (x) { return x.id !== id; });
       b.items.forEach(function (i) {
         if (i.kind !== 'product') return;
-        var p = DB.products.filter(function (x) { return x.id === i.refId; })[0];
+        var p = DB.products.filter(function (x) { return sameId(x.id, i.refId); })[0];
         if (p) p.qty += i.qty;
       });
       if (b.packSubId) {
@@ -1939,7 +1941,7 @@ function sheetExpense() {
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
 }
 function sheetProduct(pid) {
-  var p = pid ? DB.products.filter(function (x) { return x.id === pid; })[0] : { id: '', name: '', price: 0, qty: 0, low: 4 };
+  var p = pid ? DB.products.filter(function (x) { return sameId(x.id, pid); })[0] : { id: '', name: '', price: 0, qty: 0, low: 4 };
   if (!p) return;
   openSheet('<div class="sheet-title">' + (pid ? 'Edit stock item' : 'Add stock') + '</div>' +
     '<div class="field"><label>Item name</label><input id="pd-name" placeholder="e.g. Black tape" value="' + esc(p.name) + '"></div>' +
@@ -2257,7 +2259,7 @@ var ACTIONS = {
   },
   addpr: function (el) {
     var d = billDraft();
-    var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+    var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
     var i = itemIndex(d, 'product', p.id);
     if (i >= 0) d.items[i].qty += 1;
     else d.items.push({ kind: 'product', refId: p.id, name: p.name, price: p.price, qty: 1, cat: 'sell' });
@@ -2292,7 +2294,7 @@ var ACTIONS = {
   'del-cust': function (el) { deleteCustomer(el.dataset.id); },
   'edit-product': function (el) { sheetProduct(el.dataset.id); },
   'del-product': function (el) {
-    var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+    var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
     if (!p) return;
     askConfirm({
       title: 'Delete ' + p.name + '?',
@@ -2401,11 +2403,11 @@ var ACTIONS = {
     save(); closeSheet(); render(); toast('Expense added');
   },
   'stock+': function (el) {
-    var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+    var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
     p.qty += 1; save(); render();
   },
   'stock-': function (el) {
-    var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+    var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
     p.qty = Math.max(0, p.qty - 1); save(); render();
   },
   'add-product': function () { sheetProduct(); },
@@ -2413,7 +2415,7 @@ var ACTIONS = {
     var name = ($id('pd-name').value || '').trim();
     if (!name) { toast('Enter the item name'); return; }
     if (el.dataset.id) {
-      var ep = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+      var ep = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
       if (ep) {
         ep.name = name;
         ep.price = Number(($id('pd-price').value || '').replace(/\D/g, '')) || 0;
@@ -3206,7 +3208,7 @@ function hohBuildDB() {
     return {
       id: p.id, name: p.name, qty: Number(p.qty) || 0, low: Number(p.min) || 0,
       unit: p.unit || 'pcs', lowFlag: !!p.low,
-      price: prices[key] != null ? prices[key] : (prevPrices[key] != null ? prevPrices[key] : (svc ? svc.price : 0))
+      price: Number(p.price) || (prices[key] != null ? prices[key] : (prevPrices[key] != null ? prevPrices[key] : (svc ? svc.price : 0)))
     };
   });
   if (plist.length) db.products = plist;
@@ -3526,7 +3528,7 @@ function saveBill() {
     if (queuedId) toast('Saved on this device - it will sync when the internet is back');
     d.items.forEach(function (i) {
       if (i.kind !== 'product') return;
-      var p = DB.products.filter(function (x) { return x.id === i.refId; })[0];
+      var p = DB.products.filter(function (x) { return sameId(x.id, i.refId); })[0];
       if (p) { p.qty = Math.max(0, p.qty - i.qty); hohPost({ action: 'stockset', id: p.id, name: p.name, qty: p.qty }); }
     });
     var savedId = d.id;
@@ -4430,7 +4432,7 @@ function stockHTML() {
   return h;
 }
 function sheetStock(pid) {
-  var p = pid ? DB.products.filter(function (x) { return x.id === pid; })[0] : { id: '', name: '', price: 0, qty: 0, low: 3, unit: 'pcs' };
+  var p = pid ? DB.products.filter(function (x) { return sameId(x.id, pid); })[0] : { id: '', name: '', price: 0, qty: 0, low: 3, unit: 'pcs' };
   if (!p) return;
   openSheet('<div class="sheet-title">' + (pid ? 'Edit stock item' : 'Add stock') + '</div>' +
     '<div class="field"><label>Item name</label><input id="pd-name" placeholder="e.g. Black tape" value="' + esc(p.name) + '"' + (pid ? ' readonly' : '') + '></div>' +
@@ -4614,11 +4616,11 @@ ACTIONS['hoh-repair-staff'] = function () { hohRepairStaff(); };
 ACTIONS['hoh-add-stock'] = function () { sheetStock(''); };
 ACTIONS['hoh-edit-stock'] = function (el) { sheetStock(el.dataset.id); };
 ACTIONS['hoh-stock+'] = function (el) {
-  var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+  var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
   if (p) hohStockSet(p, Number(p.qty) + 1);
 };
 ACTIONS['hoh-stock-'] = function (el) {
-  var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+  var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
   if (p) hohStockSet(p, Number(p.qty) - 1);
 };
 ACTIONS['hoh-save-stock'] = function (el) {
@@ -4630,7 +4632,7 @@ ACTIONS['hoh-save-stock'] = function (el) {
   var unit = ($id('pd-unit').value || 'pcs').trim();
   closeSheet();
   if (el.dataset.id) {
-    var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+    var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
     if (p) {
       var renamed = !!name && name !== p.name;
       var priced = price !== Number(p.price || 0);
@@ -4646,7 +4648,7 @@ ACTIONS['hoh-save-stock'] = function (el) {
   hohStockAdd(name, qty, low, unit, price).then(function () { toast('Item added'); });
 };
 ACTIONS['hoh-del-stock'] = function (el) {
-  var p = DB.products.filter(function (x) { return x.id === el.dataset.id; })[0];
+  var p = DB.products.filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
   if (!p) return;
   askConfirm({
     title: 'Delete ' + p.name + '?',
