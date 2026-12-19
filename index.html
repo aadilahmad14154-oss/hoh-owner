@@ -866,7 +866,7 @@ function homeHTML() {
   h += '</div></div>';
   return h;
 }
-function modeLabel(m) { return m === 'cash' ? 'Cash' : m === 'upi' ? 'UPI' : 'Payment due'; }
+function modeLabel(m) { return m === 'cash' ? 'Cash' : m === 'upi' ? 'UPI' : m === 'part' ? 'Part paid' : 'Payment due'; }
 
 /* ---------------- customers ---------------- */
 function filteredCustomers() {
@@ -1007,14 +1007,27 @@ function startBill(customerId) {
     customerId: customerId || '',
     items: [],
     servedBy: (DB.staff[0] || {}).id || '',
+    servedName: (DB.staff[0] || {}).name || '',
     mode: 'cash',
     discount: 0,
+    paid: null,
     packSubId: ''
   };
 }
 function billDraft() { if (!UI.bill) startBill(''); return UI.bill; }
 function draftSum() { return sumBy(billDraft().items, function (i) { return i.price * i.qty; }); }
 function draftTotal() { return Math.max(0, draftSum() - (billDraft().discount || 0)); }
+/* what the customer actually handed over; null means "whatever the mode implies" */
+function draftPaid() {
+  var d = billDraft();
+  if (d.paid === null || d.paid === undefined || d.paid === '') return d.mode === 'due' ? 0 : draftTotal();
+  return Math.max(0, Math.min(Number(d.paid) || 0, draftTotal()));
+}
+function draftDue() { return Math.max(0, draftTotal() - draftPaid()); }
+function moneySigned(n) {
+  var v = Math.round(Number(n) || 0);
+  return (v < 0 ? '\u2212' : '') + money(Math.abs(v));
+}
 function itemIndex(d, kind, refId) {
   for (var i = 0; i < d.items.length; i++) {
     if (d.items[i].kind === kind && d.items[i].refId === refId) return i;
@@ -1071,15 +1084,22 @@ function billHTML() {
 
   h += '<div class="sect"><span class="label">Served by</span></div><div class="chips">';
   DB.staff.forEach(function (s) {
-    h += '<button class="chip' + (d.servedBy === s.id ? ' on' : '') + '" data-act="served" data-id="' + s.id + '">' + esc(s.name) + '</button>';
+    var on = d.servedBy === s.id || (!!d.servedName && d.servedName.toLowerCase() === String(s.name).toLowerCase());
+    h += '<button class="chip' + (on ? ' on' : '') + '" data-act="served" data-id="' + s.id + '" data-name="' + esc(s.name) + '">' + esc(s.name) + '</button>';
   });
   h += '</div>';
 
-  h += '<div class="sect"><span class="label">Payment mode</span></div><div class="chips">';
+  h += '<div class="sect"><span class="label">Payment</span></div><div class="chips">';
   [['cash', 'Cash'], ['upi', 'UPI'], ['due', 'Payment due']].forEach(function (m) {
     h += '<button class="chip' + (d.mode === m[0] ? ' on' : '') + '" data-act="mode" data-m="' + m[0] + '">' + m[1] + '</button>';
   });
   h += '</div>';
+  h += '<div class="wrap" style="margin-top:12px"><div class="card" style="display:flex;align-items:center;gap:14px;padding:14px 16px">' +
+    '<div style="flex:1"><div class="label">Amount received</div>' +
+    '<div class="tiny muted" style="margin-top:4px">Total <span id="t-total-hint">' + money(draftTotal()) + '</span> &middot; due <span id="t-due-hint">' + money(draftDue()) + '</span></div></div>' +
+    '<input id="bill-paid" data-inp="paid" inputmode="numeric" autocomplete="off" value="' + draftPaid() + '"' +
+    ' style="width:126px;text-align:right;font-size:20px;font-weight:800;padding:10px 12px;border-radius:12px;background:var(--card-2);border:1px solid var(--line);color:var(--ink);outline:none">' +
+    '</div></div>';
 
   h += '<div class="sect"><span class="label">Discount</span></div><div class="chips">';
   [0, 50, 100, 180].forEach(function (v) {
@@ -1110,19 +1130,34 @@ function billHTML() {
   }
 
   h += '<div class="wrap" style="margin-top:14px"><div class="card">' +
-    '<div class="sum muted"><span>Bill</span><span class="v" style="color:var(--text)">' + money(draftSum()) + '</span></div>' +
-    '<div class="sum muted"><span>Discount</span><span class="v" style="color:var(--text)">' + money(d.discount || 0) + '</span></div>' +
-    '<div class="sum muted"><span>Payment due</span><span class="v" style="color:var(--text)">' + money(d.mode === 'due' ? draftTotal() : 0) + '</span></div>' +
+    '<div class="sum muted"><span>Bill</span><span class="v" style="color:var(--text)" id="t-bill">' + money(draftSum()) + '</span></div>' +
+    '<div class="sum muted"><span>Discount</span><span class="v" style="color:var(--text)" id="t-disc">' + money(d.discount || 0) + '</span></div>' +
+    '<div class="sum muted"><span>Received</span><span class="v" style="color:var(--text)" id="t-paid">' + money(draftPaid()) + '</span></div>' +
+    '<div class="sum"><span style="font-weight:800">Due</span><span class="v" id="t-due">' + money(draftDue()) + '</span></div>' +
     '</div></div>';
   h += '<div class="only-desktop tiny muted" style="padding:12px 4px 0">Ctrl + Enter saves the bill</div>';
   h += '</div></div>';
   h += '<div style="height:26px"></div>';
 
   var ready = d.customerId && d.items.length > 0;
-  h += '<div class="foot"><div style="flex:1"><div class="k">Total</div><div class="v">' + money(draftTotal()) + '</div></div>' +
+  h += '<div class="foot"><div style="flex:1"><div class="k">Total</div><div class="v" id="t-foot">' + money(draftTotal()) + '</div></div>' +
     (d.id ? '<button class="btn" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="del-bill" data-id="' + d.id + '">Delete</button>' : '') +
     '<button class="btn btn-gold" data-act="savebill"' + (ready ? '' : ' disabled') + '>' + (d.id ? 'Save changes' : 'Save bill') + '</button></div>';
   return h;
+}
+
+function billRepaint() {
+  var d = billDraft();
+  function set(id, txt) { var el = $id(id); if (el) el.textContent = txt; }
+  set('t-bill', money(draftSum()));
+  set('t-disc', money(d.discount || 0));
+  set('t-paid', money(draftPaid()));
+  set('t-due', money(draftDue()));
+  set('t-total-hint', money(draftTotal()));
+  set('t-due-hint', money(draftDue()));
+  set('t-foot', money(draftTotal()));
+  var inp = $id('bill-paid');
+  if (inp && (d.paid === null || d.paid === undefined || d.paid === '')) inp.value = draftPaid();
 }
 
 function saveBill() {
@@ -1215,7 +1250,7 @@ function savedHTML(id) {
     '<span class="badge">' + esc(modeLabel(b.mode)) + '</span></div>' +
     '<div style="border-top:1px solid rgba(233,196,106,.25);margin:14px 0 0;padding-top:6px">';
   b.items.forEach(function (i) {
-    h += '<div class="sum"><span>' + esc(i.name) + (i.qty > 1 ? ' &times;' + i.qty : '') + '</span><span class="v">' + money(i.price * i.qty) + '</span></div>';
+    h += '<div class="sum"><span>' + esc(i.name) + (i.qty > 1 ? ' &times;' + i.qty : '') + '</span><span class="v">' + moneySigned(i.price * i.qty) + '</span></div>';
   });
   if (b.discount) h += '<div class="sum muted"><span>Discount</span><span class="v" style="color:var(--gold-2)">&minus;' + money(b.discount) + '</span></div>';
   if (b.packSubId) {
@@ -1223,7 +1258,10 @@ function savedHTML(id) {
     if (bps) h += '<div class="sum muted"><span>Pack visit used</span><span class="v" style="color:var(--green)">' + subLeft(bps) + ' left</span></div>';
   }
   h += '<div class="sum" style="font-size:18px"><span style="font-weight:800">Total</span><span class="v">' + money(billTotal(b)) + '</span></div>';
-  if (billDue(b)) h += '<div class="sum muted"><span>Payment due</span><span class="v" style="color:var(--gold-2)">' + money(billDue(b)) + '</span></div>';
+  if (billDue(b)) {
+    if (Number(b.paid) > 0) h += '<div class="sum muted"><span>Received</span><span class="v" style="color:var(--text)">' + money(b.paid) + '</span></div>';
+    h += '<div class="sum muted"><span>Payment due</span><span class="v" style="color:var(--gold-2)">' + money(billDue(b)) + '</span></div>';
+  }
   h += '</div></div>';
 
   h += '<div style="margin-top:14px;display:grid;gap:10px">' +
@@ -1257,8 +1295,10 @@ function editBill(id) {
     customerId: b.customerId,
     items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: i.pack || false }; }),
     servedBy: b.servedBy,
-    mode: b.mode,
+    servedName: b.servedByName || '',
+    mode: b.mode === 'due' ? 'due' : b.mode,
     discount: b.discount || 0,
+    paid: (b.paid == null ? null : Number(b.paid) || 0),
     packSubId: b.packSubId || ''
   };
   go('bill');
@@ -2043,10 +2083,13 @@ function billText(b) {
   var lines = ['*' + DB.shop.name + '*', billNo(b) + ' | ' + fmtD3(b.date), ''];
   if (c) lines.push('Customer: ' + c.name);
   lines.push('');
-  b.items.forEach(function (i) { lines.push(i.name + (i.qty > 1 ? ' x' + i.qty : '') + ' - ' + money(i.price * i.qty)); });
+  b.items.forEach(function (i) { lines.push(i.name + (i.qty > 1 ? ' x' + i.qty : '') + ' - ' + moneySigned(i.price * i.qty)); });
   if (b.discount) lines.push('Discount - ' + money(b.discount));
   lines.push('', 'Total: ' + money(billTotal(b)));
-  if (billDue(b)) lines.push('Payment due: ' + money(billDue(b)));
+  if (billDue(b)) {
+    if (Number(b.paid) > 0) lines.push('Received: ' + money(b.paid));
+    lines.push('Payment due: ' + money(billDue(b)));
+  }
   lines.push('', 'Served by: ' + servedName(b));
   lines.push(DB.shop.name + ', ' + DB.shop.city);
   return lines.join('\n');
@@ -2211,9 +2254,20 @@ var ACTIONS = {
     else d.items.push({ kind: 'product', refId: p.id, name: p.name, price: p.price, qty: 1, cat: 'sell' });
     render();
   },
-  served: function (el) { billDraft().servedBy = el.dataset.id; render(); },
-  mode: function (el) { billDraft().mode = el.dataset.m; render(); },
-  disc: function (el) { billDraft().discount = Number(el.dataset.v); render(); },
+  served: function (el) {
+    var d = billDraft();
+    d.servedBy = el.dataset.id;
+    var s = DB.staff.filter(function (x) { return x.id === el.dataset.id; })[0];
+    d.servedName = s ? s.name : (el.dataset.name || '');
+    render();
+  },
+  mode: function (el) { var d = billDraft(); d.mode = el.dataset.m; d.paid = null; render(); },
+  disc: function (el) {
+    var d = billDraft();
+    d.discount = Number(el.dataset.v);
+    if (d.paid != null && Number(d.paid) > draftTotal()) d.paid = draftTotal();
+    render();
+  },
   'qty+': function (el) { var d = billDraft(); d.items[Number(el.dataset.i)].qty += 1; render(); },
   'qty-': function (el) {
     var d = billDraft(); var i = Number(el.dataset.i);
@@ -2564,7 +2618,18 @@ document.addEventListener('input', function (e) {
   if (k === 'search') { UI.search = el.value; var l = filteredCustomers(); refreshListOnly(); }
   else if (k === 'stock') { UI.stockSearch = el.value; render(); }
   else if (k === 'pick') { UI.pickQ = el.value; var q = el.value; closeSheet(); UI.pickQ = q; sheetPickCustomer(); var f = $id('pick-q'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }
-  else if (k === 'disc') { var v = Number(el.value.replace(/\D/g, '')); billDraft().discount = v; render(); }
+  else if (k === 'disc') {
+    var v = Number(el.value.replace(/\D/g, ''));
+    var dd = billDraft();
+    dd.discount = v;
+    if (dd.paid != null && Number(dd.paid) > draftTotal()) dd.paid = draftTotal();
+    billRepaint();
+  }
+  else if (k === 'paid') {
+    var pv = el.value.replace(/\D/g, '');
+    billDraft().paid = pv === '' ? 0 : Number(pv);
+    billRepaint();
+  }
   else if (k === 'note') { var c = cust(el.dataset.id); if (c) { c.note = el.value; save(); } }
   else if (k === 'shop-name') { DB.shop.name = el.value; save(); }
   else if (k === 'shop-city') { DB.shop.city = el.value; save(); }
@@ -2868,7 +2933,7 @@ function hohApplyPending() {
       DB.bills.push({
         id: id, sheetId: '', pending: true, rowName: String(p.name || ''), no: maxNo, customerId: c.id,
         date: d, ts: d + 'T' + new Date().toTimeString().slice(0, 5), items: parsed.items,
-        total: amount, paid: due ? 0 : paid, discount: due ? 0 : Math.max(0, amount - paid),
+        total: amount, paid: due ? 0 : paid, discount: 0,
         servedBy: hohStaffIdByName(parsed.staff), servedByName: parsed.staff || '',
         mode: due ? 'due' : 'cash',
         hasPatch: parsed.items.some(function (i) { return i.cat === 'patch'; }),
@@ -3005,7 +3070,11 @@ function hohItems(row) {
     if (!s) { allMatched = false; return; }
     items.push({ kind: 'service', refId: s.id, name: s.name, price: s.price, qty: qty, cat: s.cat });
   });
-  if (!allMatched || !items.length || sumBy(items, function (i) { return i.price * i.qty; }) !== amount) {
+  var itemsSum = sumBy(items, function (i) { return i.price * i.qty; });
+  if (allMatched && items.length && itemsSum > amount) {
+    /* the lines add up to more than the customer was charged: the rest is a discount */
+    items.push({ kind: 'discount', refId: '', name: 'Discount', price: amount - itemsSum, qty: 1, cat: 'salon' });
+  } else if (!allMatched || !items.length || itemsSum !== amount) {
     items = [{ kind: 'service', refId: '', name: sv.work || (row.type === 'Subscription' ? 'Subscription visit' : 'Visit'), price: amount, qty: 1, cat: hohGuessCat(sv.work) }];
   }
   return { items: items, staff: sv.staff, work: sv.work };
@@ -3061,7 +3130,9 @@ function hohBuildDB() {
     if (byName[k]) return;
     var nm = names[k];
     var rate = rates[nm] != null ? Number(rates[nm]) : 10;
-    next.push({ id: uid('st'), name: nm, patchPct: rate, salonPct: rate, sellPct: 0, role: 'staff' });
+    var slug = 'st-' + String(nm).toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (next.some(function (x) { return x.id === slug; })) slug = slug + '-' + next.length;
+    next.push({ id: slug, name: nm, patchPct: rate, salonPct: rate, sellPct: 0, role: 'staff' });
   });
   db.staff = next.length ? next : prev.staff;
   HOH_STAFF = db.staff;
@@ -3078,8 +3149,9 @@ function hohBuildDB() {
   dates.forEach(function (d) {
     var rows = (HOH.days[d].rows || []).slice();
     rows.forEach(function (r) {
-      var parsed = hohItems(r);
       var amount = Number(r.amount) || 0;
+      var disc = Number(r.discount) || 0;
+      var parsed = hohItems({ services: r.services, amount: amount + disc, type: r.type });
       var paid = Number(r.paid);
       if (isNaN(paid)) paid = Math.max(0, amount - (Number(r.udhaar) || 0));
       var c = ensureCust(r.name, r.phone, d);
@@ -3089,8 +3161,9 @@ function hohBuildDB() {
       bills.push({
         id: 'v' + r.id, sheetId: r.id, rowName: String(r.name || ''), no: no, customerId: c.id, date: d,
         ts: d + 'T' + (r.time || '00:00'), items: parsed.items,
-        total: amount, paid: paid, discount: Number(r.discount) || 0,
-        servedBy: sid, servedByName: parsed.staff || '', mode: (Number(r.udhaar) > 0 ? 'due' : 'cash'),
+        total: Math.max(0, amount - disc), paid: paid, discount: disc,
+        servedBy: sid, servedByName: parsed.staff || '',
+        mode: (Number(r.udhaar) > 0 ? (paid > 0 ? 'part' : 'due') : 'cash'),
         hasPatch: parsed.items.some(function (i) { return i.cat === 'patch'; }),
         packSubId: '', visitType: r.type || 'Walk-in', work: parsed.work
       });
@@ -3191,23 +3264,26 @@ function hohWorkText(items, staffName) {
   if (staffName) t += ' | Staff: ' + String(staffName).replace(/[|]/g, '');
   return t;
 }
-function staffName_(id) {
+function staffName_(id, nm) {
   var s = DB.staff.filter(function (x) { return x.id === id; })[0];
-  return s ? s.name : '';
+  if (s) return s.name;
+  return nm || '';
 }
 function saveBill() {
   var d = billDraft();
   if (!d.customerId || !d.items.length) { toast('Pick a customer and one item'); return; }
   var c = cust(d.customerId);
   var gross = sumBy(d.items, function (i) { return i.price * i.qty; });
-  var total = Math.max(0, gross - (d.discount || 0));
+  var total = Math.max(0, gross - (d.discount || 0));   /* what the customer is charged */
+  var paid = draftPaid();                               /* what he actually handed over */
+  var due = Math.max(0, total - paid);
   var payload = {
     name: d.rowName || (c ? c.name : 'Walk-in'),
     phone: c ? (c.phone || '') : '',
-    amount: gross,
-    paid: d.mode === 'due' ? 0 : total,
-    mode: d.mode === 'due' ? 'udhaar' : 'discount',
-    services: hohWorkText(d.items, staffName_(d.servedBy))
+    amount: total,
+    paid: paid,
+    mode: due > 0 ? 'udhaar' : 'discount',
+    services: hohWorkText(d.items, staffName_(d.servedBy, d.servedName))
   };
   var editing = !!(d.id && d.sheetId);
   if (editing) { payload.action = 'editvisit'; payload.id = d.sheetId; payload.newname = payload.name; }
