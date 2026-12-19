@@ -1264,6 +1264,14 @@ function savedHTML(id) {
   }
   h += '</div></div>';
 
+  var comm = hohBillCommission(b);
+  if (comm && comm.total > 0) {
+    h += '<div class="wrap" style="margin-top:12px"><div class="card tint" style="display:flex;align-items:center;gap:12px">' +
+      '<div style="flex:1"><div class="label">Owner only</div>' +
+      '<div style="margin-top:6px;font-weight:800;font-size:16px">' + esc(comm.name) + ' ka commission ' + money(comm.total) + '</div>' +
+      '<div class="tiny muted" style="margin-top:3px">' + comm.rows.map(function (r) { return money(r.amount) + ' at ' + r.rate + '%'; }).join(' + ') + '</div></div>' +
+      '<div class="tiny" style="color:var(--green);font-weight:700;text-align:right;max-width:90px">Client ko nahi dikhega</div></div></div>';
+  }
   h += '<div style="margin-top:14px;display:grid;gap:10px">' +
     '<button class="btn btn-gold btn-full" data-act="wa-bill" data-id="' + b.id + '">' + 'Send on WhatsApp' + '</button>' +
     '<button class="btn btn-full" data-act="edit-bill" data-id="' + b.id + '">Edit this bill</button>' +
@@ -1292,6 +1300,7 @@ function editBill(id) {
   if (b.pending) { toast('This bill is waiting to sync - edit it once it is on the sheet'); return; }
   UI.bill = {
     id: b.id,
+    sheetId: b.sheetId,
     customerId: b.customerId,
     items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: i.pack || false }; }),
     servedBy: b.servedBy,
@@ -3156,13 +3165,14 @@ function hohBuildDB() {
       if (isNaN(paid)) paid = Math.max(0, amount - (Number(r.udhaar) || 0));
       var c = ensureCust(r.name, r.phone, d);
       if (parsed.items.some(function (i) { return i.cat === 'patch'; })) c.type = 'patch';
-      var sid = hohStaffIdByName(parsed.staff);
+      var stName = String(r.staff || parsed.staff || '').trim();
+      var sid = hohStaffIdByName(stName);
       no += 1;
       bills.push({
         id: 'v' + r.id, sheetId: r.id, rowName: String(r.name || ''), no: no, customerId: c.id, date: d,
         ts: d + 'T' + (r.time || '00:00'), items: parsed.items,
-        total: Math.max(0, amount - disc), paid: paid, discount: disc,
-        servedBy: sid, servedByName: parsed.staff || '',
+        total: Math.max(0, amount - disc), paid: paid, discount: disc, rowAmount: amount,
+        servedBy: sid, servedByName: stName,
         mode: (Number(r.udhaar) > 0 ? (paid > 0 ? 'part' : 'due') : 'cash'),
         hasPatch: parsed.items.some(function (i) { return i.cat === 'patch'; }),
         packSubId: '', visitType: r.type || 'Walk-in', work: parsed.work
@@ -3269,6 +3279,130 @@ function staffName_(id, nm) {
   if (s) return s.name;
   return nm || '';
 }
+/* ---------------- staff on a bill: commission + work log ---------------- */
+var HOH_SLOG = 'hoh-stafflog';
+function hohStaffLogMap() { try { return JSON.parse(localStorage.getItem(HOH_SLOG) || '{}'); } catch (e) { return {}; } }
+function hohStaffLogSave(m) { try { localStorage.setItem(HOH_SLOG, JSON.stringify(m)); } catch (e) {} }
+function hohBillSplit(items) {
+  var out = { patch: 0, salon: 0, sell: 0 };
+  (items || []).forEach(function (i) {
+    var amt = (Number(i.price) || 0) * (Number(i.qty) || 1);
+    if (amt <= 0) return;
+    if (i.kind === 'product' || i.cat === 'sell') out.sell += amt;
+    else if (i.cat === 'patch') out.patch += amt;
+    else out.salon += amt;
+  });
+  return out;
+}
+function hohStaffRateFor(s, kind) {
+  if (!s) return 10;
+  if (kind === 'sell') return Number(s.sellPct) || 0;
+  if (kind === 'patch') return Number(s.patchPct) || 0;
+  return Number(s.salonPct) || 0;
+}
+/* what the chosen staff earns on this bill (owner only, never sent to the client) */
+function hohBillCommission(b) {
+  if (!b || !DB) return null;
+  var s = DB.staff.filter(function (x) { return x.id === b.servedBy; })[0];
+  var name = s ? s.name : (b.servedByName || '');
+  if (!name) return null;
+  if (!s) s = DB.staff.filter(function (x) { return String(x.name || '').toLowerCase() === name.toLowerCase(); })[0];
+  var sp = hohBillSplit(b.items);
+  var gross = sp.patch + sp.salon + sp.sell;
+  if (gross <= 0) return null;
+  var charged = billTotal(b);
+  var factor = Math.min(1, gross > 0 ? charged / gross : 1);
+  var rows = [];
+  var svc = (sp.patch + sp.salon) * factor;
+  if (svc > 0) {
+    var kind = sp.patch >= sp.salon ? 'patch' : 'salon';
+    var rate = hohStaffRateFor(s, kind);
+    rows.push({ kind: kind, amount: Math.round(svc), rate: rate, commission: Math.round(svc * rate / 100) });
+  }
+  var sell = sp.sell * factor;
+  if (sell > 0) {
+    var r2 = hohStaffRateFor(s, 'sell');
+    rows.push({ kind: 'sell', amount: Math.round(sell), rate: r2, commission: Math.round(sell * r2 / 100) });
+  }
+  return { name: name, rows: rows, total: rows.reduce(function (a, r) { return a + r.commission; }, 0) };
+}
+/* write the commission into the staff work log (same tab the Staff screen reads) */
+function hohLogBillStaff(d) {
+  var b = {
+    items: d.items, servedBy: d.servedBy, servedByName: d.servedName,
+    total: draftTotal(), discount: d.discount || 0
+  };
+  var c = hohBillCommission(b);
+  var work = (d.items || []).map(function (i) { return i.name + (i.qty > 1 ? ' x' + i.qty : ''); }).join(', ');
+  var map = hohStaffLogMap();
+  var old = (d.id && map[d.id]) || null;
+  var chain = Promise.resolve();
+  if (old && old.ids && old.ids.length) {
+    old.ids.forEach(function (id) {
+      chain = chain.then(function () { return hohPost({ action: 'staffdel', id: id, staff: old.staff || '' }); });
+    });
+  }
+  if (!c) return chain;
+  c.rows.forEach(function (r) {
+    chain = chain.then(function () {
+      return hohPost({ action: 'staffadd', staff: c.name, service: work || 'Bill', amount: r.amount, rate: r.rate, date: todayISO() });
+    });
+  });
+  return chain;
+}
+function hohClaimStaffLog(billId, beforeIds, staffName) {
+  if (!billId) return;
+  var added = ((HOH.staffData && HOH.staffData.rows) || []).filter(function (r) { return !beforeIds[r.id]; });
+  var m = hohStaffLogMap();
+  if (added.length) m[billId] = { ids: added.map(function (r) { return r.id; }), staff: staffName || '' };
+  else delete m[billId];
+  hohStaffLogSave(m);
+}
+/* entries whose staff name never got saved */
+function hohMissingStaffBills() {
+  if (!DB) return [];
+  return DB.bills.filter(function (b) {
+    return b.sheetId && !b.pending && !String(b.servedByName || '').trim();
+  }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; }).slice(0, 30);
+}
+function hohSetBillStaff(billId, name) {
+  var list = billId ? DB.bills.filter(function (b) { return b.id === billId; }) : hohMissingStaffBills();
+  if (!list.length) { toast('Nothing to fix'); return; }
+  toast('Saving ' + list.length + (list.length === 1 ? ' entry...' : ' entries...'));
+  var i = 0;
+  function next() {
+    if (i >= list.length) {
+      hohSync({ force: true }).then(function () { render(); toast('Staff set on ' + list.length); });
+      return;
+    }
+    var b = list[i++];
+    var c = cust(b.customerId);
+    var work = String(b.work || '').replace(/\s*\|\s*Staff:.*$/i, '').trim();
+    var svc = (work || 'Work') + ' | Staff: ' + name;
+    hohPost({
+      action: 'editvisit', id: b.sheetId, newname: b.rowName || '', name: b.rowName || '',
+      phone: c ? (c.phone || '') : '',
+      amount: b.rowAmount != null ? b.rowAmount : billTotal(b),
+      paid: Number(b.paid) || 0,
+      mode: billDue(b) > 0 ? 'udhaar' : 'discount',
+      services: svc, staff: name
+    }).then(function () {
+      /* count the work for him: commission entry on the day the job was done */
+      var cm = hohBillCommission({ items: b.items, servedBy: b.servedBy, servedByName: name, total: billTotal(b) });
+      var chain = Promise.resolve();
+      if (cm) {
+        cm.rows.forEach(function (r) {
+          chain = chain.then(function () {
+            return hohPost({ action: 'staffadd', staff: name, service: work || 'Work', amount: r.amount, rate: r.rate, date: b.date });
+          });
+        });
+      }
+      return chain.then(function () { next(); });
+    });
+  }
+  next();
+}
+
 function saveBill() {
   var d = billDraft();
   if (!d.customerId || !d.items.length) { toast('Pick a customer and one item'); return; }
@@ -3283,6 +3417,7 @@ function saveBill() {
     amount: total,
     paid: paid,
     mode: due > 0 ? 'udhaar' : 'discount',
+    staff: staffName_(d.servedBy, d.servedName),
     services: hohWorkText(d.items, staffName_(d.servedBy, d.servedName))
   };
   var editing = !!(d.id && d.sheetId);
@@ -3300,14 +3435,22 @@ function saveBill() {
     });
     var savedId = d.id;
     var custId = d.customerId;
-    UI.bill = null;
-    return hohSync({ force: true }).then(function () {
-      if (savedId) { go('saved', savedId); toast('Bill updated'); }
-      else if (queuedId && DB.bills.some(function (b) { return b.id === queuedId; })) { go('saved', queuedId); }
+    var beforeIds = {};
+    ((HOH.staffData && HOH.staffData.rows) || []).forEach(function (r) { beforeIds[r.id] = 1; });
+    var staffNm = staffName_(d.servedBy, d.servedName);
+    return hohLogBillStaff(d).then(function () {
+      UI.bill = null;
+      return hohSync({ force: true });
+    }).then(function () {
+      var finalId = '';
+      if (savedId) { finalId = savedId; go('saved', savedId); toast('Bill updated'); }
+      else if (queuedId && DB.bills.some(function (b) { return b.id === queuedId; })) { finalId = queuedId; go('saved', queuedId); }
       else {
         var last = DB.bills.filter(function (b) { return b.customerId === custId; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; })[0];
-        go('saved', last ? last.id : '');
+        finalId = last ? last.id : '';
+        go('saved', finalId);
       }
+      hohClaimStaffLog(finalId, beforeIds, staffNm);
     });
   });
 }
@@ -4045,6 +4188,25 @@ function staffHTML() {
   });
   h += '</div></div>';
 
+  var miss = hohMissingStaffBills();
+  if (miss.length) {
+    h += '<div class="sect"><span class="label">Staff name missing</span><span class="tiny muted">' + miss.length + ' entries</span></div>';
+    h += '<div class="wrap"><div class="card tint">' +
+      '<div class="tiny" style="color:var(--green);font-weight:800">Purani entries me staff ka naam nahi hai</div>' +
+      '<div class="tiny muted" style="margin-top:6px">Ek ek pe naam chuno, ya ek saath sab pe laga do.</div>' +
+      '<div class="pillrow">' + (sd.names || []).map(function (n) {
+        return '<button class="btn btn-sm btn-ghost-gold" data-act="hoh-fix-all-staff" data-name="' + esc(n) + '">Sab pe ' + esc(n) + '</button>';
+      }).join('') + '</div></div></div>';
+    h += '<div class="wrap" style="margin-top:10px"><div class="list">';
+    miss.forEach(function (b) {
+      h += '<button class="row" data-act="hoh-fix-staff" data-id="' + b.id + '">' +
+        '<span class="row-main"><span class="row-name" style="font-size:15px">' + esc(b.rowName || 'Walk-in') + ' &middot; ' + money(billTotal(b)) + '</span>' +
+        '<span class="row-sub">' + fmtD3(b.date) + ' &middot; ' + esc(String(b.work || '').slice(0, 44)) + '</span></span>' +
+        '<span class="row-right"><span class="tiny" style="color:var(--amber);font-weight:700">Set staff</span></span></button>';
+    });
+    h += '</div></div>';
+  }
+
   h += '<div class="sect"><span class="label">Salary &amp; advance</span><button class="link-gold" data-act="add-advance">+ Add</button></div>';
   h += '<div class="wrap"><div class="list">';
   var adv = DB.advances.slice().sort(function (a, b) { return String(a.date) < String(b.date) ? 1 : -1; }).slice(0, 20);
@@ -4286,6 +4448,20 @@ ACTIONS['hoh-remind'] = function (el) {
   if (!c) return;
   waOpen(c.phone, remindText(c, customerDue(c.id)));
 };
+ACTIONS['hoh-fix-staff'] = function (el) {
+  var b = DB.bills.filter(function (x) { return x.id === el.dataset.id; })[0];
+  if (!b) return;
+  var names = (HOH.staffData && HOH.staffData.names && HOH.staffData.names.length)
+    ? HOH.staffData.names : DB.staff.map(function (s) { return s.name; });
+  openSheet('<div class="sheet-title">Kisne kiya?</div>' +
+    '<div class="tiny muted" style="margin-bottom:12px">' + esc(b.rowName || 'Walk-in') + ' &middot; ' + money(billTotal(b)) + ' &middot; ' + fmtD3(b.date) + '</div>' +
+    names.map(function (n) {
+      return '<button class="btn btn-full" style="margin-bottom:8px" data-act="hoh-set-staff" data-id="' + b.id + '" data-name="' + esc(n) + '">' + esc(n) + '</button>';
+    }).join('') +
+    '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
+};
+ACTIONS['hoh-set-staff'] = function (el) { closeSheet(); hohSetBillStaff(el.dataset.id, el.dataset.name); };
+ACTIONS['hoh-fix-all-staff'] = function (el) { hohSetBillStaff('', el.dataset.name); };
 ACTIONS['hoh-add-stock'] = function () { sheetStock(''); };
 ACTIONS['hoh-edit-stock'] = function (el) { sheetStock(el.dataset.id); };
 ACTIONS['hoh-stock+'] = function (el) {
