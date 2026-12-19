@@ -1296,7 +1296,7 @@ function editBill(id) {
     items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: i.pack || false }; }),
     servedBy: b.servedBy,
     servedName: b.servedByName || '',
-    mode: b.mode === 'due' ? 'due' : b.mode,
+    mode: (b.mode === 'due' || b.mode === 'part') ? 'due' : (b.mode === 'upi' ? 'upi' : 'cash'),
     discount: b.discount || 0,
     paid: (b.paid == null ? null : Number(b.paid) || 0),
     packSubId: b.packSubId || ''
