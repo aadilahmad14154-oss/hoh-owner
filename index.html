@@ -1266,6 +1266,13 @@ function editBill(id) {
 function deleteBill(id) {
   var b = DB.bills.filter(function (x) { return x.id === id; })[0];
   if (!b) return;
+  if (b.pending) {
+    /* not on the sheet yet: drop it from the queue instead */
+    hohOutboxSave(hohOutbox().filter(function (x) { return 'q-' + x.qid !== b.id; }));
+    DB.bills = DB.bills.filter(function (x) { return x.id !== b.id; });
+    save(); render(); toast('Removed - it was never sent to the sheet');
+    return;
+  }
   var c = cust(b.customerId);
   var bits = [];
   if (b.date === todayISO()) bits.push("today's collection");
@@ -4137,7 +4144,13 @@ function hohOfflineBar() {
 /* ---------------- render + routes ---------------- */
 function activeSubFor() { return null; }
 function render() {
-  if (!DB) { $id('app').innerHTML = startHTML(); $id('app').className = 'shell no-nav'; return; }
+  if (!DB) {
+    $id('app').innerHTML = startHTML();
+    $id('app').className = 'shell no-nav';
+    var pf = $id('hoh-pin');
+    if (pf) { try { pf.focus(); } catch (e) {} }
+    return;
+  }
   var body = '';
   var noNav = false;
   var r = UI.route;
@@ -4536,6 +4549,11 @@ document.addEventListener('keydown', function (e) {
   if (t.dataset && t.dataset.inp === 'pick') {
     var row = $id('sheet').querySelector('.list .row');
     if (row) { e.preventDefault(); row.click(); }
+    return;
+  }
+  if (t.id === 'hoh-pin') {
+    var ob = document.querySelector('[data-act="hoh-open"]:not([disabled])');
+    if (ob) { e.preventDefault(); ob.click(); }
     return;
   }
   if (t.dataset && t.dataset.inp === 'search') {
