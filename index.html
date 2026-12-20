@@ -1039,6 +1039,19 @@ function billHTML() {
   });
   h += '</div>';
 
+  h += '<div class="sect"><span class="label">Other kaam</span>' +
+    '<span class="tiny muted">naam + price khud likho</span></div><div class="chips">';
+  d.items.filter(function (i) { return i.custom; }).forEach(function (i) {
+    h += '<button class="chip on" data-act="custom-edit" data-ref="' + esc(i.refId) + '">' + esc(i.name) + ' &middot; ' + money(i.price) + '</button>';
+  });
+  hohCustomList().slice(0, 4).forEach(function (cw) {
+    var used = d.items.some(function (i) { return i.custom && String(i.name).toLowerCase() === String(cw.name).toLowerCase(); });
+    if (used) return;
+    h += '<button class="chip" data-act="custom-item" data-name="' + esc(cw.name) + '">' + esc(cw.name) + '</button>';
+  });
+  h += '<button class="chip" data-act="custom-item">+ Naya kaam &middot; price khud likho</button>';
+  h += '</div>';
+
   h += '<div class="sect"><span class="label">Served by</span></div><div class="chips">';
   DB.staff.forEach(function (s) {
     var on = d.servedBy === s.id || (!!d.servedName && d.servedName.toLowerCase() === String(s.name).toLowerCase());
@@ -1879,6 +1892,22 @@ function sheetExpense() {
     '<button class="btn btn-gold btn-full" data-act="save-expense">Save expense</button>' +
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
 }
+function sheetCustomItem(name, price, cat, ref) {
+  name = name || ''; price = (price === 0 || price) ? price : ''; cat = cat || 'patch';
+  openSheet('<div class="sheet-title">' + (ref ? 'Other kaam' : 'Other kaam') + '</div>' +
+    '<div class="tiny muted" style="margin-bottom:14px">Type the work and the price yourself - it goes on the bill like any other item.</div>' +
+    '<div class="field"><label>Kaam ka naam</label><input id="cw-name" placeholder="e.g. New patch sell" autocomplete="off" value="' + esc(name) + '"></div>' +
+    '<div class="field"><label>Price</label><input id="cw-price" inputmode="numeric" placeholder="0" value="' + esc(price) + '"></div>' +
+    '<div class="field"><label>Counts as</label><select id="cw-cat">' +
+      [['patch', 'Patch'], ['salon', 'Salon'], ['sell', 'Bikri (product sell)']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (o[0] === cat ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') +
+    '</select></div>' +
+    '<button class="btn btn-gold btn-full" data-act="add-custom" data-ref="' + esc(ref || '') + '">' + (ref ? 'Save item' : 'Add to bill') + '</button>' +
+    (ref ? '<div class="spacer"></div><button class="btn btn-full" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="drop-custom" data-ref="' + esc(ref) + '">Remove from bill</button>' : '') +
+    '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
+  setTimeout(function () { var f = $id(name ? 'cw-price' : 'cw-name'); if (f) { try { f.focus(); } catch (e) {} } }, 60);
+}
 function sheetProduct(pid) {
   var p = pid ? DB.products.filter(function (x) { return sameId(x.id, pid); })[0] : { id: '', name: '', price: 0, qty: 0, low: 4 };
   if (!p) return;
@@ -2202,6 +2231,37 @@ var ACTIONS = {
     if (i >= 0) d.items[i].qty += 1;
     else d.items.push({ kind: 'product', refId: p.id, name: p.name, price: p.price, qty: 1, cat: 'sell' });
     render();
+  },
+  'custom-item': function (el) {
+    var nm = el.dataset.name || '';
+    var rec = nm ? (hohCustomList().filter(function (x) { return String(x.name).toLowerCase() === nm.toLowerCase(); })[0] || null) : null;
+    sheetCustomItem(rec ? rec.name : '', rec ? rec.price : '', rec ? rec.cat : 'patch', '');
+  },
+  'custom-edit': function (el) {
+    var d = billDraft();
+    var it = d.items.filter(function (i) { return i.custom && String(i.refId) === String(el.dataset.ref); })[0];
+    if (!it) return;
+    sheetCustomItem(it.name, it.price, it.cat, it.refId);
+  },
+  'add-custom': function (el) {
+    var d = billDraft();
+    var name = ($id('cw-name').value || '').trim();
+    var price = Math.round(Number(String($id('cw-price').value || '').replace(/[^\d.]/g, '')) || 0);
+    var cat = ($id('cw-cat').value || 'patch');
+    if (!name) { toast('Kaam ka naam likho'); return; }
+    if (!(price > 0)) { toast('Price likho'); return; }
+    var ref = el.dataset.ref || '';
+    var hit = null;
+    d.items.forEach(function (i) { if (i.custom && String(i.refId) === String(ref)) hit = i; });
+    if (hit) { hit.name = name; hit.price = price; hit.cat = cat; }
+    else d.items.push({ kind: 'service', refId: uid('cu'), name: name, price: price, qty: 1, cat: cat, custom: true });
+    hohCustomRemember(name, price, cat);
+    closeSheet(); render(); toast(name + ' - ' + money(price));
+  },
+  'drop-custom': function (el) {
+    var d = billDraft();
+    d.items = d.items.filter(function (i) { return !(i.custom && String(i.refId) === String(el.dataset.ref)); });
+    closeSheet(); render(); toast('Removed from bill');
   },
   served: function (el) {
     var d = billDraft();
@@ -2679,6 +2739,16 @@ function hohSetPrice(name, price) {
   m[String(name).toLowerCase()] = Number(price) || 0;
   try { localStorage.setItem(HOH_PRICES, JSON.stringify(m)); } catch (e) {}
 }
+/* the other-work items he typed himself, newest first, so he can tap the same kaam again */
+var HOH_CUSTOM = 'hoh-custom-work';
+function hohCustomList() {
+  try { var l = JSON.parse(localStorage.getItem(HOH_CUSTOM) || '[]'); return Object.prototype.toString.call(l) === '[object Array]' ? l : []; } catch (e) { return []; }
+}
+function hohCustomRemember(name, price, cat) {
+  var list = hohCustomList().filter(function (x) { return String(x.name).toLowerCase() !== String(name).toLowerCase(); });
+  list.unshift({ name: String(name), price: Number(price) || 0, cat: cat || 'patch' });
+  try { localStorage.setItem(HOH_CUSTOM, JSON.stringify(list.slice(0, 6))); } catch (e) {}
+}
 
 /* ---------------- api ---------------- */
 function hohGet(action, extra) {
@@ -3012,10 +3082,18 @@ function hohItems(row) {
   var items = [];
   var allMatched = parts.length > 0;
   parts.forEach(function (p) {
-    var m = /^(.+?)(?:\s*[x\u00d7]\s*(\d+))?$/.exec(p);
-    var nm = m ? m[1].trim() : p;
-    var qty = m && m[2] ? Number(m[2]) : 1;
-    var s = hohServiceByName(nm);
+    var raw = String(p).trim();
+    var typed = null;
+    var pm = /\s*@\s*(\d+(?:\.\d+)?)$/.exec(raw);
+    if (pm) { typed = Number(pm[1]); raw = raw.slice(0, pm.index).trim(); }
+    var qty = 1;
+    var qm = /^(.*?)\s*[x\u00d7]\s*(\d+)$/.exec(raw);
+    if (qm) { raw = qm[1].trim(); qty = Number(qm[2]); }
+    var s = hohServiceByName(raw);
+    if (typed != null) {
+      items.push({ kind: 'service', refId: s ? s.id : '', name: s ? s.name : raw, price: typed, qty: qty, cat: s ? s.cat : hohGuessCat(raw), custom: !s });
+      return;
+    }
     if (!s) { allMatched = false; return; }
     items.push({ kind: 'service', refId: s.id, name: s.name, price: s.price, qty: qty, cat: s.cat });
   });
@@ -3197,7 +3275,15 @@ function dueCustomers() {
 
 /* ---------------- bill writes ---------------- */
 function hohWorkText(items, staffName) {
-  var t = items.map(function (i) { return i.name + (i.qty > 1 ? ' x' + i.qty : ''); }).join(', ');
+  var t = items.map(function (i) {
+    var nm = i.name + (i.qty > 1 ? ' x' + i.qty : '');
+    if (i.kind === 'service' && Number(i.price) > 0) {
+      /* a price he typed himself (or an old price) rides along as "@1500" so the sheet keeps it */
+      var sv = hohServiceByName(i.name);
+      if (!sv || Number(sv.price) !== Number(i.price)) nm += ' @' + Math.round(Number(i.price));
+    }
+    return nm;
+  }).join(', ');
   if (staffName) t += ' | Staff: ' + String(staffName).replace(/[|]/g, '');
   return t;
 }
@@ -3512,7 +3598,7 @@ function editBill(id) {
   if (!b) { toast('Bill not found'); return; }
   UI.bill = {
     id: b.id, sheetId: b.sheetId, rowName: b.rowName || '', customerId: b.customerId,
-    items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: false }; }),
+    items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: false, custom: !!i.custom }; }),
     servedBy: b.servedBy || (DB.staff[0] || {}).id || '',
     mode: b.mode, discount: b.discount || 0, packSubId: ''
   };
