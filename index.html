@@ -547,6 +547,7 @@ function defaultDB() {
     attendance: [],
     advances: [],
     cash: {},
+    salaries: {},
     photos: {},
     buyList: [],
     seeded: false
@@ -2614,6 +2615,7 @@ document.addEventListener('click', function (e) {
   if (fn) { e.preventDefault(); fn(el); }
 });
 document.addEventListener('change', function (e) {
+  if (e.target && e.target.id === 'sp-staff') { sheetStaffPay(e.target.value); return; }
   if (e.target && e.target.id === 'sf-role') {
     var isOwn = e.target.value === 'owner';
     var box = $id('sf-pcts'); if (box) box.style.display = isOwn ? 'none' : '';
@@ -2643,6 +2645,12 @@ document.addEventListener('input', function (e) {
   else if (k === 'shop-name') { DB.shop.name = el.value; save(); }
   else if (k === 'shop-city') { DB.shop.city = el.value; save(); }
   else if (k === 'sub-date') { if (UI.sell && el.value) { UI.sell.startDate = el.value; sheetSellSub(); } }
+  else if (k === 'staff-sal') {
+    var sv = Math.max(0, Number(String(el.value || '').replace(/[^\d.]/g, '')) || 0);
+    var sc = hohCommFor(($id('sp-staff') || {}).value || '');
+    var put = function (id, txt) { var n = $id(id); if (n) n.textContent = txt; };
+    put('sp-l1', money(sv)); put('sp-l2', money(sc)); put('sp-l3', money(sv + sc));
+  }
 });
 function refreshListOnly() {
   var list = filteredCustomers();
@@ -2748,6 +2756,32 @@ function hohCustomRemember(name, price, cat) {
   var list = hohCustomList().filter(function (x) { return String(x.name).toLowerCase() !== String(name).toLowerCase(); });
   list.unshift({ name: String(name), price: Number(price) || 0, cat: cat || 'patch' });
   try { localStorage.setItem(HOH_CUSTOM, JSON.stringify(list.slice(0, 6))); } catch (e) {}
+}
+/* fixed monthly salary per staff - the commission of the month is added on top */
+function hohSalKey(n) { return String(n == null ? '' : n).toLowerCase().replace(/\s+/g, ' ').trim(); }
+function hohSalOf(n) { var v = ((DB && DB.salaries) || {})[hohSalKey(n)]; return Number(v && v.amount) || 0; }
+function hohSalSet(n, amount) {
+  if (!DB) return;
+  var k = hohSalKey(n);
+  if (!k) return;
+  DB.salaries = DB.salaries || {};
+  DB.salaries[k] = { name: String(n).trim(), amount: Math.max(0, Number(amount) || 0) };
+  save();
+}
+function hohCommFor(n) {
+  var k = hohSalKey(n);
+  if (!k) return 0;
+  var a = hohStaffAudit();
+  return a.rows.filter(function (r) { return !a.dupIds[String(r.id)] && hohSalKey(r.staff) === k; })
+    .reduce(function (s2, r) { return s2 + (Number(r.commission) || 0); }, 0);
+}
+function staffNameList() {
+  var seen = {}, out = [];
+  function add(n) { n = String(n == null ? '' : n).trim(); if (!n) return; var k = hohSalKey(n); if (seen[k]) return; seen[k] = 1; out.push(n); }
+  ((HOH.staffData && HOH.staffData.names) || []).forEach(add);
+  (DB.staff || []).forEach(function (x) { add(x.name); });
+  Object.keys(DB.salaries || {}).forEach(function (k) { add((DB.salaries[k] || {}).name || k); });
+  return out;
 }
 
 /* ---------------- api ---------------- */
@@ -3136,6 +3170,7 @@ function hohBuildDB() {
     db.advances = prev.advances || [];
   }
   db.cash = prev.cash || {};
+  db.salaries = prev.salaries || {};
   db.photos = prev.photos || {};
   db.attendance = prev.attendance || [];
   db.seeded = false;
@@ -4276,20 +4311,34 @@ function staffHTML() {
     '<div class="page-sub">' + (sd.names || []).length + ' staff &middot; ' + MONTHS[new Date().getMonth()] + ' &middot; ' +
     '<button class="link-gold" data-act="go" data-route="report">Report</button></div></div>';
 
+  var payRows = summary.map(function (x) {
+    return { name: x.staff, jobs: x.jobs, work: x.work, commission: x.commission, salary: hohSalOf(x.staff) };
+  });
+  Object.keys(DB.salaries || {}).forEach(function (k) {
+    if (payRows.some(function (r) { return hohSalKey(r.name) === k; })) return;
+    var sl = DB.salaries[k];
+    if (!sl || !Number(sl.amount)) return;
+    payRows.push({ name: sl.name || k, jobs: 0, work: 0, commission: 0, salary: Number(sl.amount) });
+  });
+  payRows.sort(function (a, b) { return (b.salary + b.commission) - (a.salary + a.commission); });
+  var salSum = payRows.reduce(function (a, r) { return a + r.salary; }, 0);
+
   h += '<div class="wrap"><div class="card gold"><div class="label">Commission this month</div>' +
     '<div class="big-num">' + money(logComm) + '</div>' +
-    '<div class="strip"><div><div class="k">Work logged</div><div class="v">' + money(logWork) + '</div></div>' +
-    '<div><div class="k">Entries</div><div class="v">' + logRows.length + '</div></div></div></div></div>';
+    '<div class="strip"><div><div class="k">Salary</div><div class="v">' + money(salSum) + '</div></div>' +
+    '<div><div class="k">Salary + commission</div><div class="v">' + money(salSum + logComm) + '</div></div></div>' +
+    '<div class="tiny muted" style="margin-top:10px">' + logRows.length + ' kaam &middot; ' + money(logWork) + ' work logged this month</div></div></div>';
 
-  h += '<div class="sect"><span class="label">By staff</span></div><div class="wrap"><div class="list">';
-  if (!summary.length) h += '<div class="empty">No work logged this month.</div>';
-  summary.forEach(function (x) {
-    h += '<div class="row"><span class="av">' + initials(x.staff) + '</span>' +
-      '<span class="row-main"><span class="row-name">' + esc(x.staff) + '</span>' +
-      '<span class="row-sub">' + x.jobs + ' kaam &middot; ' + money(x.work) + '</span></span>' +
-      '<span class="row-right"><span class="row-amt gold">' + money(x.commission) + '</span></span></div>';
+  h += '<div class="sect"><span class="label">Salary + commission</span><span class="tiny muted">tap a name to set salary</span></div><div class="wrap"><div class="list">';
+  if (!payRows.length) h += '<div class="empty">No staff yet - tap Set salary below.</div>';
+  payRows.forEach(function (x) {
+    h += '<button class="row" data-act="staff-pay" data-name="' + esc(x.name) + '"><span class="av">' + initials(x.name) + '</span>' +
+      '<span class="row-main"><span class="row-name">' + esc(x.name) + '</span>' +
+      '<span class="row-sub">Salary ' + money(x.salary) + ' + commission ' + money(x.commission) + '</span></span>' +
+      '<span class="row-right"><span class="row-amt gold">' + money(x.salary + x.commission) + '</span></span></button>';
   });
   h += '</div></div>';
+  h += '<div class="wrap" style="margin-top:10px"><button class="btn btn-full" data-act="staff-pay" data-name="">+ Set salary</button></div>';
 
   h += '<div class="sect"><span class="label">Work log</span><span class="tiny muted">' + logRows.length + '</span></div>';
   /* newest day at the top, oldest at the bottom, one heading per day */
@@ -4365,6 +4414,32 @@ function staffHTML() {
   });
   h += '</div></div><div style="height:20px"></div>';
   return h;
+}
+function sheetStaffPay(name) {
+  var names = staffNameList();
+  if (!names.length) {
+    openSheet('<div class="sheet-title">Salary</div>' +
+      '<div class="tiny muted" style="margin-bottom:16px">No staff names yet. Log one work entry first, then set the salary.</div>' +
+      '<button class="btn btn-full" data-act="close-sheet">Close</button>');
+    return;
+  }
+  var cur = String(name || '').trim();
+  if (!cur || names.indexOf(cur) < 0) cur = names[0];
+  var sal = hohSalOf(cur), comm = hohCommFor(cur);
+  openSheet('<div class="sheet-title">Salary</div>' +
+    '<div class="tiny muted" style="margin-bottom:14px">Fixed salary for the month. The total adds this month\'s commission on top.</div>' +
+    '<div class="field"><label>Staff</label><select id="sp-staff">' + names.map(function (n) {
+      return '<option value="' + esc(n) + '"' + (hohSalKey(n) === hohSalKey(cur) ? ' selected' : '') + '>' + esc(n) + '</option>';
+    }).join('') + '</select></div>' +
+    '<div class="field"><label>Monthly salary</label><input id="sp-sal" data-inp="staff-sal" inputmode="numeric" placeholder="0" value="' + (sal || '') + '"></div>' +
+    '<div class="card" style="margin-bottom:12px">' +
+    '<div class="sum muted"><span>Salary</span><span class="v" style="color:var(--text)" id="sp-l1">' + money(sal) + '</span></div>' +
+    '<div class="sum muted"><span>Commission this month</span><span class="v" style="color:var(--text)" id="sp-l2">' + money(comm) + '</span></div>' +
+    '<div class="sum"><span style="font-weight:800">Total</span><span class="v" id="sp-l3">' + money(sal + comm) + '</span></div>' +
+    '</div>' +
+    '<button class="btn btn-gold btn-full" data-act="save-staff-pay">Save salary</button>' +
+    '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
+  setTimeout(function () { var f = $id('sp-sal'); if (f) { try { f.focus(); } catch (e) {} } }, 60);
 }
 function sheetLogWork(row) {
   var names = (HOH.staffData && HOH.staffData.names) || DB.staff.map(function (s) { return s.name; });
@@ -4582,6 +4657,16 @@ ACTIONS['hoh-sync'] = function () {
   });
 };
 ACTIONS['hoh-markpaid'] = function (el) { hohSheetMarkPaid(el.dataset.id); };
+ACTIONS['staff-pay'] = function (el) { sheetStaffPay(el.dataset.name || ''); };
+ACTIONS['save-staff-pay'] = function () {
+  var nm = ($id('sp-staff') && $id('sp-staff').value) || '';
+  var v = Math.max(0, Number(String(($id('sp-sal') || {}).value || '').replace(/[^\d.]/g, '')) || 0);
+  if (!nm) { toast('Pick the staff'); return; }
+  hohSalSet(nm, v);
+  closeSheet();
+  render();
+  toast(nm + ' salary ' + money(v));
+};
 ACTIONS['hoh-save-payment'] = function (el) {
   var amt = Number(($id('mp-amt').value || '').replace(/\D/g, ''));
   if (!amt) { toast('Enter an amount'); return; }
