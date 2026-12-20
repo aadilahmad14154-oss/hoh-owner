@@ -1893,15 +1893,17 @@ function sheetExpense() {
     '<button class="btn btn-gold btn-full" data-act="save-expense">Save expense</button>' +
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
 }
-function sheetCustomItem(name, price, cat, ref) {
+function sheetCustomItem(name, price, cat, ref, noComm) {
   name = name || ''; price = (price === 0 || price) ? price : ''; cat = cat || 'patch';
+  var pick = noComm ? 'patchsale' : (cat || 'patch');
+  if (!ref && !name) pick = 'patchsale';
   openSheet('<div class="sheet-title">' + (ref ? 'Other kaam' : 'Other kaam') + '</div>' +
     '<div class="tiny muted" style="margin-bottom:14px">Type the work and the price yourself - it goes on the bill like any other item.</div>' +
     '<div class="field"><label>Kaam ka naam</label><input id="cw-name" placeholder="e.g. New patch sell" autocomplete="off" value="' + esc(name) + '"></div>' +
     '<div class="field"><label>Price</label><input id="cw-price" inputmode="numeric" placeholder="0" value="' + esc(price) + '"></div>' +
     '<div class="field"><label>Counts as</label><select id="cw-cat">' +
-      [['patch', 'Patch'], ['salon', 'Salon'], ['sell', 'Bikri (product sell)']].map(function (o) {
-        return '<option value="' + o[0] + '"' + (o[0] === cat ? ' selected' : '') + '>' + o[1] + '</option>';
+      [['patchsale', 'Patch sale - no commission'], ['patch', 'Patch'], ['salon', 'Salon'], ['sell', 'Bikri (product sell)']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (o[0] === pick ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') +
     '</select></div>' +
     '<button class="btn btn-gold btn-full" data-act="add-custom" data-ref="' + esc(ref || '') + '">' + (ref ? 'Save item' : 'Add to bill') + '</button>' +
@@ -2236,27 +2238,30 @@ var ACTIONS = {
   'custom-item': function (el) {
     var nm = el.dataset.name || '';
     var rec = nm ? (hohCustomList().filter(function (x) { return String(x.name).toLowerCase() === nm.toLowerCase(); })[0] || null) : null;
-    sheetCustomItem(rec ? rec.name : '', rec ? rec.price : '', rec ? rec.cat : 'patch', '');
+    sheetCustomItem(rec ? rec.name : '', rec ? rec.price : '', rec ? rec.cat : 'patch', '', rec ? !!rec.nc : false);
   },
   'custom-edit': function (el) {
     var d = billDraft();
     var it = d.items.filter(function (i) { return i.custom && String(i.refId) === String(el.dataset.ref); })[0];
     if (!it) return;
-    sheetCustomItem(it.name, it.price, it.cat, it.refId);
+    sheetCustomItem(it.name, it.price, it.cat, it.refId, !!it.noComm);
   },
   'add-custom': function (el) {
     var d = billDraft();
     var name = ($id('cw-name').value || '').trim();
     var price = Math.round(Number(String($id('cw-price').value || '').replace(/[^\d.]/g, '')) || 0);
-    var cat = ($id('cw-cat').value || 'patch');
+    var pick = ($id('cw-cat').value || 'patchsale');
+    var noComm = pick === 'patchsale';
+    var cat = noComm ? 'patch' : pick;
     if (!name) { toast('Kaam ka naam likho'); return; }
     if (!(price > 0)) { toast('Price likho'); return; }
     var ref = el.dataset.ref || '';
     var hit = null;
     d.items.forEach(function (i) { if (i.custom && String(i.refId) === String(ref)) hit = i; });
-    if (hit) { hit.name = name; hit.price = price; hit.cat = cat; }
-    else d.items.push({ kind: 'service', refId: uid('cu'), name: name, price: price, qty: 1, cat: cat, custom: true });
-    hohCustomRemember(name, price, cat);
+    if (hit) { hit.name = name; hit.price = price; hit.cat = cat; if (noComm) hit.noComm = true; else delete hit.noComm; }
+    else d.items.push({ kind: 'service', refId: uid('cu'), name: name, price: price, qty: 1, cat: cat, custom: true, noComm: noComm });
+    hohCustomRemember(name, price, cat, noComm);
+    hohNcSet(name, noComm);
     closeSheet(); render(); toast(name + ' - ' + money(price));
   },
   'drop-custom': function (el) {
@@ -2752,10 +2757,23 @@ var HOH_CUSTOM = 'hoh-custom-work';
 function hohCustomList() {
   try { var l = JSON.parse(localStorage.getItem(HOH_CUSTOM) || '[]'); return Object.prototype.toString.call(l) === '[object Array]' ? l : []; } catch (e) { return []; }
 }
-function hohCustomRemember(name, price, cat) {
+function hohCustomRemember(name, price, cat, noComm) {
   var list = hohCustomList().filter(function (x) { return String(x.name).toLowerCase() !== String(name).toLowerCase(); });
-  list.unshift({ name: String(name), price: Number(price) || 0, cat: cat || 'patch' });
+  list.unshift({ name: String(name), price: Number(price) || 0, cat: cat || 'patch', nc: noComm ? 1 : 0 });
   try { localStorage.setItem(HOH_CUSTOM, JSON.stringify(list.slice(0, 6))); } catch (e) {}
+}
+/* names he typed as a patch sale: they stay commission-free after the sheet round trip */
+var HOH_NC = 'hoh-nc-names';
+function hohNcList() {
+  try { var l = JSON.parse(localStorage.getItem(HOH_NC) || '[]'); return Object.prototype.toString.call(l) === '[object Array]' ? l : []; } catch (e) { return []; }
+}
+function hohNcHas(name) { return hohNcList().indexOf(String(name || '').toLowerCase().trim()) >= 0; }
+function hohNcSet(name, on) {
+  var k = String(name || '').toLowerCase().trim();
+  if (!k) return;
+  var l = hohNcList().filter(function (x) { return x !== k; });
+  if (on) l.push(k);
+  try { localStorage.setItem(HOH_NC, JSON.stringify(l.slice(-40))); } catch (e) {}
 }
 /* fixed monthly salary per staff - the commission of the month is added on top */
 function hohSalKey(n) { return String(n == null ? '' : n).toLowerCase().replace(/\s+/g, ' ').trim(); }
@@ -3125,7 +3143,7 @@ function hohItems(row) {
     if (qm) { raw = qm[1].trim(); qty = Number(qm[2]); }
     var s = hohServiceByName(raw);
     if (typed != null) {
-      items.push({ kind: 'service', refId: s ? s.id : '', name: s ? s.name : raw, price: typed, qty: qty, cat: s ? s.cat : hohGuessCat(raw), custom: !s });
+      items.push({ kind: 'service', refId: s ? s.id : '', name: s ? s.name : raw, price: typed, qty: qty, cat: s ? s.cat : hohGuessCat(raw), custom: !s, noComm: !s && hohNcHas(raw) });
       return;
     }
     if (!s) { allMatched = false; return; }
@@ -3334,6 +3352,7 @@ function hohStaffLogSave(m) { try { localStorage.setItem(HOH_SLOG, JSON.stringif
 function hohBillSplit(items) {
   var out = { patch: 0, salon: 0, sell: 0 };
   (items || []).forEach(function (i) {
+    if (i.noComm) return;   /* a patch sale he typed himself: no commission */
     var amt = (Number(i.price) || 0) * (Number(i.qty) || 1);
     if (amt <= 0) return;
     if (i.kind === 'product' || i.cat === 'sell') out.sell += amt;
@@ -3633,7 +3652,7 @@ function editBill(id) {
   if (!b) { toast('Bill not found'); return; }
   UI.bill = {
     id: b.id, sheetId: b.sheetId, rowName: b.rowName || '', customerId: b.customerId,
-    items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: false, custom: !!i.custom }; }),
+    items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: false, custom: !!i.custom, noComm: !!i.noComm }; }),
     servedBy: b.servedBy || (DB.staff[0] || {}).id || '',
     mode: b.mode, discount: b.discount || 0, packSubId: ''
   };
