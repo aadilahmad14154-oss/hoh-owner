@@ -3714,6 +3714,11 @@ function hohBuyAdd(name, qty) {
     toast('Not saved'); return false;
   });
 }
+/* change the quantity (or the name) of a buy list item: the sheet has no
+   edit action for this tab, so the row is removed and written again */
+function hohBuySet(b, name, qty) {
+  return hohBuyDel(b).then(function () { return hohBuyAdd(name, qty); });
+}
 function hohBuyDone(b) { return hohPost({ action: 'buydone', id: b.id, name: b.name }).then(function () { return hohSync({ force: true }); }); }
 function hohBuyDel(b) { return hohPost({ action: 'buydel', id: b.id, name: b.name }).then(function () { return hohSync({ force: true }); }); }
 function hohBuyClear() { return hohPost({ action: 'buyclear' }).then(function () { return hohSync({ force: true }); }); }
@@ -4511,7 +4516,7 @@ function stockHTML() {
   h += '<div class="wrap"><div class="list">';
   if (!buy.length) h += '<div class="empty">Buy list is empty.</div>';
   buy.forEach(function (b) {
-    h += '<div class="row"><span class="row-main"><span class="row-name" style="font-size:15px' + (b.done ? ';text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(b.name) + (b.qty ? ' &middot; ' + esc(b.qty) : '') + '</span></span>' +
+    h += '<div class="row"><button class="row-main" style="text-align:left" data-act="hoh-edit-buy" data-id="' + esc(b.id) + '"><span class="row-name" style="font-size:15px' + (b.done ? ';text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(b.name) + (b.qty ? ' &middot; ' + esc(b.qty) : '') + '</span></button>' +
       '<span class="row-right" style="display:flex;gap:10px;align-items:center">' +
       '<button class="tiny" style="color:var(--green);font-weight:700" data-act="hoh-buy-done" data-id="' + esc(b.id) + '">' + (b.done ? 'Undo' : 'Done') + '</button>' +
       '<button class="tiny" style="color:var(--red);font-weight:700" data-act="hoh-buy-del" data-id="' + esc(b.id) + '">Remove</button></span></div>';
@@ -4532,6 +4537,13 @@ function sheetStock(pid) {
     '<div class="field"><label>Unit</label><input id="pd-unit" value="' + esc(p.unit || 'pcs') + '"></div>' +
     '<button class="btn btn-gold btn-full" data-act="hoh-save-stock" data-id="' + esc(p.id) + '">' + (pid ? 'Save changes' : 'Save item') + '</button>' +
     (pid ? '<div class="spacer"></div><button class="btn btn-full" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="hoh-del-stock" data-id="' + esc(p.id) + '">Delete item</button>' : '') +
+    '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
+}
+function sheetBuyEdit(b) {
+  openSheet('<div class="sheet-title">Buy list item</div>' +
+    '<div class="field"><label>Item</label><input id="be-name" placeholder="e.g. Yellow tape" value="' + esc(b.name) + '"></div>' +
+    '<div class="field"><label>Quantity</label><input id="be-qty" placeholder="e.g. 3" value="' + esc(b.qty || '') + '"></div>' +
+    '<button class="btn btn-gold btn-full" data-act="hoh-save-buy-edit" data-id="' + esc(b.id) + '">Save changes</button>' +
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Cancel</button>');
 }
 function sheetBuyAdd() {
@@ -4766,12 +4778,25 @@ ACTIONS['hoh-save-buy'] = function () {
   hohBuyAdd(name, qty).then(function () { toast('Added to buy list'); });
 };
 ACTIONS['hoh-buy-done'] = function (el) {
-  var b = (DB.buyList || []).filter(function (x) { return x.id === el.dataset.id; })[0];
+  var b = (DB.buyList || []).filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
   if (b) hohBuyDone(b);
 };
 ACTIONS['hoh-buy-del'] = function (el) {
-  var b = (DB.buyList || []).filter(function (x) { return x.id === el.dataset.id; })[0];
+  var b = (DB.buyList || []).filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
   if (b) hohBuyDel(b);
+};
+ACTIONS['hoh-edit-buy'] = function (el) {
+  var b = (DB.buyList || []).filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
+  if (b) sheetBuyEdit(b);
+};
+ACTIONS['hoh-save-buy-edit'] = function (el) {
+  var b = (DB.buyList || []).filter(function (x) { return sameId(x.id, el.dataset.id); })[0];
+  if (!b) return;
+  var name = ($id('be-name').value || '').trim();
+  var qty = ($id('be-qty').value || '').trim();
+  if (!name) { toast('Enter an item'); return; }
+  closeSheet();
+  hohBuySet(b, name, qty).then(function () { toast('Buy list updated'); });
 };
 ACTIONS['hoh-wa-buy'] = function () {
   var list = (DB.buyList || []).filter(function (b) { return !b.done; });
