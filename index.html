@@ -2345,9 +2345,9 @@ function paperBillSend(id) {
     }
   }
   /* 3. PC, or a browser without file sharing */
-  paperBillFallback(b, url, inApp);
+  paperBillFallback(b, url, inApp, inApp);
 }
-function paperBillFallback(b, url, inApp) {
+function paperBillFallback(b, url, inApp, oldApp) {
   var saved = false;
   if (!inApp) {
     try {
@@ -2365,17 +2365,20 @@ function paperBillFallback(b, url, inApp) {
   if (phone.length === 10) phone = '91' + phone;
   var mobile = /Android|iPhone|iPad|iPod|Windows Phone/i.test(navigator.userAgent || '');
   var waUrl = mobile ? ('https://wa.me/' + (phone || '')) : ('https://web.whatsapp.com/send' + (phone ? '?phone=' + phone : ''));
-  var msg = inApp
-    ? 'Bill ki photo neeche hai. WhatsApp khol ke customer ko ye photo bhej do.'
-    : saved
-      ? 'Bill ki photo save ho gayi (Downloads). WhatsApp khol ke us chat me photo attach kar do.'
-      : 'Bill ki photo neeche hai - save karke WhatsApp me bhej do.';
+  var msg = oldApp
+    ? 'App ka purana version chal raha hai - usme photo share nahi hoti. App update karo (ya Chrome me khol ke bhej do). Tab tak text bill bhej sakte ho.'
+    : inApp
+      ? 'Bill ki photo neeche hai. WhatsApp khol ke customer ko ye photo bhej do.'
+      : saved
+        ? 'Bill ki photo save ho gayi (Downloads). WhatsApp khol ke us chat me photo attach kar do.'
+        : 'Bill ki photo neeche hai - save karke WhatsApp me bhej do.';
   openSheet('<div class="sheet-title">Paper bill taiyar hai</div>' +
     '<div class="tiny muted" style="margin-bottom:12px;line-height:1.5">' + esc(msg) + '</div>' +
     '<img src="' + url + '" alt="Bill" style="width:100%;border:1px solid var(--line);border-radius:10px;display:block">' +
     '<div class="spacer"></div>' +
-    '<button class="btn btn-gold btn-full" data-act="paper-wa" data-url="' + esc(waUrl) + '">WhatsApp kholo</button>' +
-    '<button class="btn btn-full btn-full" style="margin-top:10px" data-act="paper-save" data-id="' + b.id + '">Photo dobara save karo</button>' +
+    (oldApp ? '<button class="btn btn-gold btn-full" data-act="wa-bill" data-id="' + b.id + '">Text bill bhejo (WhatsApp)</button>' : '') +
+    '<button class="btn btn-full" style="margin-top:' + (oldApp ? '10px' : '0') + '" data-act="paper-wa" data-url="' + esc(waUrl) + '">WhatsApp kholo</button>' +
+    (oldApp ? '' : '<button class="btn btn-full" style="margin-top:10px" data-act="paper-save" data-id="' + b.id + '">Photo dobara save karo</button>') +
     '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Band karo</button>');
 }
 
