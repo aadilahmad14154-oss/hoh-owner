@@ -150,7 +150,10 @@ jobs:
           import android.webkit.WebResourceResponse;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
+          import android.webkit.JavascriptInterface;
+          import android.util.Base64;
           import android.widget.Toast;
+          import java.io.FileOutputStream;
 
           import androidx.appcompat.app.AppCompatActivity;
           import androidx.core.app.ActivityCompat;
@@ -186,6 +189,8 @@ jobs:
                   web.getSettings().setSupportZoom(false);
                   web.getSettings().setTextZoom(100);
                   web.getSettings().setUserAgentString(web.getSettings().getUserAgentString() + " HoHOwnerApp/1.0");
+          /* the page draws the paper bill and hands it over to be shared */
+          web.addJavascriptInterface(new ShareBridge(), "HoHNative");
 
                   web.setWebViewClient(new WebViewClient() {
                       @Override
@@ -362,7 +367,49 @@ jobs:
                   cameraUri = null;
               }
 
-              private void jsToast(final String msg) {
+              /* window.HoHNative.shareImage(base64Png, fileName, caption)
+             The page draws the bill picture; this hands it to Android's share sheet,
+             so WhatsApp is in the list with the picture already attached. */
+          private class ShareBridge {
+              @JavascriptInterface
+              public boolean available() { return true; }
+
+              @JavascriptInterface
+              public void shareImage(final String base64, final String name, final String caption) {
+                  runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              byte[] bytes = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
+                              File dir = new File(getCacheDir(), "bills");
+                              if (!dir.exists() && !dir.mkdirs()) throw new Exception("no dir");
+                              String safe = (name == null || name.trim().length() == 0)
+                                      ? "house-of-hair-bill.png"
+                                      : name.replaceAll("[^A-Za-z0-9._-]", "_");
+                              if (!safe.toLowerCase(Locale.ROOT).endsWith(".png")) safe = safe + ".png";
+                              File file = new File(dir, safe);
+                              FileOutputStream out = new FileOutputStream(file);
+                              out.write(bytes);
+                              out.close();
+                              Uri uri = FileProvider.getUriForFile(MainActivity.this,
+                                      getPackageName() + ".fileprovider", file);
+                              Intent send = new Intent(Intent.ACTION_SEND);
+                              send.setType("image/png");
+                              send.putExtra(Intent.EXTRA_STREAM, uri);
+                              if (caption != null && caption.trim().length() > 0) {
+                                  send.putExtra(Intent.EXTRA_TEXT, caption);
+                              }
+                              send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              startActivity(Intent.createChooser(send, "Bill bhejo"));
+                          } catch (Exception e) {
+                              jsToast("Bill ki photo share nahi hui - dobara try karo");
+                          }
+                      }
+                  });
+              }
+          }
+
+          private void jsToast(final String msg) {
                   if (web == null) return;
                   String safe = msg.replace("'", "\\'");
                   web.post(new Runnable() {
