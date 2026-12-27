@@ -969,6 +969,7 @@ function startBill(customerId) {
     paid: null,
     packSubId: ''
   };
+  hohCarrySync();
 }
 function billDraft() { if (!UI.bill) startBill(''); return UI.bill; }
 function draftSum() { return sumBy(billDraft().items, function (i) { return i.price * i.qty; }); }
@@ -976,10 +977,26 @@ function draftTotal() { return Math.max(0, draftSum() - (billDraft().discount ||
 /* what the customer actually handed over; null means "whatever the mode implies" */
 function draftPaid() {
   var d = billDraft();
-  if (d.paid === null || d.paid === undefined || d.paid === '') return d.mode === 'due' ? 0 : draftTotal();
+  if (d.paid === null || d.paid === undefined || d.paid === '') return d.mode === 'due' ? 0 : Math.max(0, draftTotal() - draftCarry());
   return Math.max(0, Math.min(Number(d.paid) || 0, draftTotal()));
 }
 function draftDue() { return Math.max(0, draftTotal() - draftPaid()); }
+/* the customer's earlier udhaar rides into a new bill as its own line, so the
+   bill total already includes it and the client can see what it is */
+function draftCarry() {
+  return sumBy(billDraft().items, function (i) { return i.kind === 'carry' ? (Number(i.price) || 0) * (Number(i.qty) || 1) : 0; });
+}
+function hohCarrySync() {
+  var d = billDraft();
+  d.items = d.items.filter(function (i) { return i.kind !== 'carry'; });
+  if (d.id) return;                       /* editing a saved bill: already settled once */
+  var c = d.customerId ? cust(d.customerId) : null;
+  if (!c) return;
+  var due = 0;
+  hohDueRowsFor(c.id).forEach(function (r) { due += Number(r.udhaar) || 0; });
+  if (due <= 0) return;
+  d.items.unshift({ kind: 'carry', refId: 'old-udhaar', name: 'Old udhaar', price: Math.round(due), qty: 1, cat: 'carry', custom: true, noComm: true });
+}
 function moneySigned(n) {
   var v = Math.round(Number(n) || 0);
   return (v < 0 ? '\u2212' : '') + money(Math.abs(v));
@@ -1042,7 +1059,7 @@ function billHTML() {
 
   h += '<div class="sect"><span class="label">Other kaam</span>' +
     '<span class="tiny muted">naam + price khud likho</span></div><div class="chips">';
-  d.items.filter(function (i) { return i.custom; }).forEach(function (i) {
+  d.items.filter(function (i) { return i.custom && i.kind !== 'carry'; }).forEach(function (i) {
     h += '<button class="chip on" data-act="custom-edit" data-ref="' + esc(i.refId) + '">' + esc(i.name) + ' &middot; ' + money(i.price) + '</button>';
   });
   hohCustomList().slice(0, 4).forEach(function (cw) {
@@ -1090,6 +1107,13 @@ function billHTML() {
       '<span class="tiny muted">' + d.items.length + ' item' + (d.items.length === 1 ? '' : 's') + '</span></div>';
     h += '<div class="wrap"><div class="list">';
     d.items.forEach(function (i, idx) {
+      if (i.kind === 'carry') {
+        h += '<div class="row" style="background:var(--amber-bg);border-radius:12px"><span class="row-main">' +
+          '<span class="row-name" style="font-size:15px;white-space:nowrap">' + esc(i.name) + '</span>' +
+          '<span class="row-sub">pichle bill se &middot; is bill me add</span></span>' +
+          '<span class="row-right"><span class="row-amt" style="min-width:58px;text-align:right;color:var(--amber);font-weight:800">' + money(i.price * i.qty) + '</span></span></div>';
+        return;
+      }
       h += '<div class="row"><span class="row-main"><span class="row-name" style="font-size:15px">' + esc(i.name) + '</span>' +
         '<span class="row-sub">' + money(i.price) + ' &times; ' + i.qty + '</span></span>' +
         '<span class="row-right" style="display:flex;align-items:center;gap:10px">' +
@@ -1101,8 +1125,10 @@ function billHTML() {
   }
 
   h += '<div class="wrap" style="margin-top:14px"><div class="card">' +
-    '<div class="sum muted"><span>Bill</span><span class="v" style="color:var(--text)" id="t-bill">' + money(draftSum()) + '</span></div>' +
+    '<div class="sum muted"><span>Items</span><span class="v" style="color:var(--text)" id="t-bill">' + money(draftSum() - draftCarry()) + '</span></div>' +
+    (draftCarry() > 0 ? '<div class="sum"><span style="font-weight:700;color:var(--amber)">Old udhaar</span><span class="v" id="t-old" style="color:var(--amber);font-weight:800">' + money(draftCarry()) + '</span></div>' : '') +
     '<div class="sum muted"><span>Discount</span><span class="v" style="color:var(--text)" id="t-disc">' + money(d.discount || 0) + '</span></div>' +
+    '<div class="sum"><span style="font-weight:800">Total</span><span class="v" style="font-weight:800" id="t-total">' + money(draftTotal()) + '</span></div>' +
     '<div class="sum muted"><span>Received</span><span class="v" style="color:var(--text)" id="t-paid">' + money(draftPaid()) + '</span></div>' +
     '<div class="sum"><span style="font-weight:800">Due</span><span class="v" id="t-due">' + money(draftDue()) + '</span></div>' +
     '</div></div>';
@@ -1120,7 +1146,9 @@ function billHTML() {
 function billRepaint() {
   var d = billDraft();
   function set(id, txt) { var el = $id(id); if (el) el.textContent = txt; }
-  set('t-bill', money(draftSum()));
+  set('t-bill', money(draftSum() - draftCarry()));
+  set('t-old', money(draftCarry()));
+  set('t-total', money(draftTotal()));
   set('t-disc', money(d.discount || 0));
   set('t-paid', money(draftPaid()));
   set('t-due', money(draftDue()));
@@ -2216,7 +2244,7 @@ var ACTIONS = {
   'save-customer': function () { saveCustomer(); },
   'close-sheet': function () { closeSheet(); },
   pickcust: function () { sheetPickCustomer(); },
-  'choose-cust': function (el) { var d = billDraft(); d.customerId = el.dataset.id; d.items = d.items.filter(function (i) { return !i.pack; }); d.packSubId = ''; closeSheet(); render(); },
+  'choose-cust': function (el) { var d = billDraft(); d.customerId = el.dataset.id; d.items = d.items.filter(function (i) { return !i.pack; }); d.packSubId = ''; hohCarrySync(); closeSheet(); render(); },
   addsv: function (el) {
     var d = billDraft();
     var sv = DB.services.filter(function (s) { return s.id === el.dataset.id; })[0];
@@ -3127,10 +3155,27 @@ function hohServiceByName(name) {
   var list = HOH_SVC || (DB && DB.services) || [];
   return list.filter(function (s) { return s.name.toLowerCase() === n; })[0] || null;
 }
+/* a service whose name holds a comma ("Service, yellow tape") must not be
+   split in two when the row comes back from the sheet */
+function hohSplitWork(text) {
+  var t = String(text || '');
+  var names = ((HOH_SVC || (DB && DB.services) || [])).filter(function (s) { return s && s.name && s.name.indexOf(',') >= 0; })
+    .map(function (s) { return s.name; }).sort(function (a, b) { return b.length - a.length; });
+  var guard = [];
+  names.forEach(function (nm) {
+    if (t.indexOf(nm) < 0) return;
+    t = t.split(nm).join('\u0001' + guard.length + '\u0001');
+    guard.push(nm);
+  });
+  return t.split(',').map(function (x) { return x.trim(); }).filter(Boolean).map(function (p) {
+    var m = /^\u0001(\d+)\u0001(.*)$/.exec(p);
+    return (m && guard[Number(m[1])] != null) ? guard[Number(m[1])] + m[2] : p;
+  });
+}
 function hohItems(row) {
   var sv = hohSplitServices(row.services);
   var amount = Number(row.amount) || 0;
-  var parts = sv.work ? sv.work.split(',').map(function (x) { return x.trim(); }).filter(Boolean) : [];
+  var parts = sv.work ? hohSplitWork(sv.work) : [];
   var items = [];
   var allMatched = parts.length > 0;
   parts.forEach(function (p) {
@@ -3141,6 +3186,10 @@ function hohItems(row) {
     var qty = 1;
     var qm = /^(.*?)\s*[x\u00d7]\s*(\d+)$/.exec(raw);
     if (qm) { raw = qm[1].trim(); qty = Number(qm[2]); }
+    if (/^old udhaar/i.test(raw)) {
+      items.push({ kind: 'carry', refId: 'old-udhaar', name: 'Old udhaar', price: typed != null ? typed : 0, qty: qty, cat: 'carry', custom: true, noComm: true });
+      return;
+    }
     var s = hohServiceByName(raw);
     if (typed != null) {
       items.push({ kind: 'service', refId: s ? s.id : '', name: s ? s.name : raw, price: typed, qty: qty, cat: s ? s.cat : hohGuessCat(raw), custom: !s, noComm: !s && hohNcHas(raw) });
@@ -3330,6 +3379,7 @@ function dueCustomers() {
 function hohWorkText(items, staffName) {
   var t = items.map(function (i) {
     var nm = i.name + (i.qty > 1 ? ' x' + i.qty : '');
+    if (i.kind === 'carry' && Number(i.price) > 0) return nm + ' @' + Math.round(Number(i.price));
     if (i.kind === 'service' && Number(i.price) > 0) {
       /* a price he typed himself (or an old price) rides along as "@1500" so the sheet keeps it */
       var sv = hohServiceByName(i.name);
@@ -3353,6 +3403,7 @@ function hohBillSplit(items) {
   var out = { patch: 0, salon: 0, sell: 0 };
   (items || []).forEach(function (i) {
     if (i.noComm) return;   /* a patch sale he typed himself: no commission */
+    if (i.kind === 'carry' || i.cat === 'carry' || /^old udhaar/i.test(String(i.name || ''))) return;   /* old udhaar is not new work */
     var amt = (Number(i.price) || 0) * (Number(i.qty) || 1);
     if (amt <= 0) return;
     if (i.kind === 'product' || i.cat === 'sell') out.sell += amt;
@@ -3397,7 +3448,7 @@ function hohBillCommission(b) {
 function hohLogBillStaff(d) {
   var b = {
     items: d.items, servedBy: d.servedBy, servedByName: d.servedName,
-    total: draftTotal(), discount: d.discount || 0
+    total: (d.base != null ? Number(d.base) : draftTotal()), discount: d.discount || 0
   };
   var c = hohBillCommission(b);
   var work = (d.items || []).map(function (i) { return i.name + (i.qty > 1 ? ' x' + i.qty : ''); }).join(', ');
@@ -3574,6 +3625,10 @@ function saveBill() {
   var total = Math.max(0, gross - (d.discount || 0));   /* what the customer is charged */
   var paid = draftPaid();                               /* what he actually handed over */
   var due = Math.max(0, total - paid);
+  var editingNow = !!(d.id && d.sheetId);
+  var carry = draftCarry();                             /* old udhaar carried into this bill */
+  var carryRows = (!editingNow && carry > 0) ? hohDueRowsFor(d.customerId).filter(function (r) { return Number(r.udhaar) > 0; }).slice() : [];
+  var base = Math.max(0, gross - carry - (d.discount || 0));
   var payload = {
     name: d.rowName || (c ? c.name : 'Walk-in'),
     phone: c ? (c.phone || '') : '',
@@ -3606,10 +3661,15 @@ function saveBill() {
     return hohDeleteStaffFor(oldBill).then(function () {
       return hohLogBillStaff({
         id: d.id, items: d.items, servedBy: d.servedBy, servedName: d.servedName,
-        discount: d.discount || 0, date: billDate,
+        discount: d.discount || 0, date: billDate, base: base,
         client: d.rowName || (c ? c.name : ''), phone: c ? (c.phone || '') : ''
       });
     }).then(function () {
+      if (!carryRows.length) return true;
+      /* the carried amount now lives on this bill, so the old rows are closed */
+      return hohSettleCarried(carryRows, carry);
+    }).then(function (cleared) {
+      if (cleared === false) toast('Bill saved - old udhaar clear nahi hua, Payment due check karo');
       UI.bill = null;
       return hohSync({ force: true });
     }).then(function () {
@@ -3654,7 +3714,8 @@ function editBill(id) {
     id: b.id, sheetId: b.sheetId, rowName: b.rowName || '', customerId: b.customerId,
     items: b.items.map(function (i) { return { kind: i.kind, refId: i.refId, name: i.name, price: i.price, qty: i.qty, cat: i.cat, pack: false, custom: !!i.custom, noComm: !!i.noComm }; }),
     servedBy: b.servedBy || (DB.staff[0] || {}).id || '',
-    mode: b.mode, discount: b.discount || 0, packSubId: ''
+    mode: b.mode, discount: b.discount || 0, packSubId: '',
+    paid: (b.paid === null || b.paid === undefined || isNaN(Number(b.paid))) ? null : Number(b.paid)
   };
   go('bill');
 }
@@ -3679,6 +3740,24 @@ function hohPayDue(cid, amount) {
     if (!ok) toast('Some of it did not save - check the sheet');
     return hohSync({ force: true });
   });
+}
+
+/* close the old udhaar rows this bill took over, oldest first */
+function hohSettleCarried(rows, amount) {
+  var left = Number(amount) || 0;
+  var chain = Promise.resolve(true);
+  (rows || []).forEach(function (r) {
+    chain = chain.then(function (ok) {
+      if (!ok || left <= 0) return ok;
+      var take = Math.min(left, Number(r.udhaar) || 0);
+      if (take <= 0) return ok;
+      return hohPost({ action: 'payudhaar', id: r.id, name: r.name, amount: take }).then(function (res) {
+        if (res && res.ok) { left -= take; return true; }
+        return false;
+      });
+    });
+  });
+  return chain;
 }
 
 /* ---------------- stock + buy list ---------------- */
@@ -3829,6 +3908,12 @@ function hohMockPost(o) {
     var d = todayISO();
     HOH._m[d] = HOH._m[d] || [];
     HOH._m[d].push({ id: 'n' + (HOH._m[d].length + 10), date: d, time: '12:00 PM', name: o.name, phone: o.phone, services: o.services, amount: o.amount, paid: o.paid, discount: o.mode === 'discount' ? (o.amount - o.paid) : 0, udhaar: o.mode === 'udhaar' ? (o.amount - o.paid) : 0, type: 'Walk-in' });
+    return { ok: true };
+  }
+  if (o.action === 'payudhaar') {
+    var hit = null;
+    (HOH.udhaar || []).forEach(function (r) { if (String(r.id) === String(o.id)) hit = r; });
+    if (hit) hit.udhaar = Math.max(0, (Number(hit.udhaar) || 0) - (Number(o.amount) || 0));
     return { ok: true };
   }
   if (o.action === 'activate') return { ok: true, row: { name: 'Salman Qureshi', plan: 'Yellow tape + glue', expires: '2027-12-14' } };
