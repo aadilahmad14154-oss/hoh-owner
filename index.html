@@ -1225,7 +1225,7 @@ function savedHTML(id) {
     '<div class="bar-txt"><div class="bar-title">Bill saved</div>' +
     '<div class="bar-sub">' + billNo(b) + ' &middot; ' + fmtD3(b.date) + '</div></div></div>';
   h += '<div class="wrap"><div class="banner"><span class="ico">' + IC.check + '</span><span>Bill saved' +
-    '<small>Send it on WhatsApp below</small></span></div></div>';
+    '<small>Paper bill ki photo ya text - jo chaho bhejo</small></span></div></div>';
   h += '<div class="wrap" style="margin-top:12px"><div class="card">' +
     '<div class="receipt-hd"><img class="rlogo" src="' + HOHLOGO + '" alt="House of Hair">' +
     '<div><div class="rname">' + esc(DB.shop.name) + '</div>' +
@@ -1260,7 +1260,8 @@ function savedHTML(id) {
       '<div class="tiny" style="color:var(--green);font-weight:700;text-align:right;max-width:90px">Client ko nahi dikhega</div></div></div>';
   }
   h += '<div style="margin-top:14px;display:grid;gap:10px">' +
-    '<button class="btn btn-gold btn-full" data-act="wa-bill" data-id="' + b.id + '">' + 'Send on WhatsApp' + '</button>' +
+    '<button class="btn btn-gold btn-full" data-act="paper-bill" data-id="' + b.id + '">Paper bill bhejo (WhatsApp)</button>' +
+    '<button class="btn btn-full" data-act="wa-bill" data-id="' + b.id + '">Text bill bhejo (WhatsApp)</button>' +
     '<button class="btn btn-full" data-act="edit-bill" data-id="' + b.id + '">Edit this bill</button>' +
     '<button class="btn btn-full" data-act="newbill-cust" data-id="' + b.customerId + '">New bill for this customer</button>' +
     '<button class="btn btn-full" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="del-bill" data-id="' + b.id + '">Delete this bill</button>' +
@@ -2074,6 +2075,310 @@ function pickPhoto(cid, kind) {
   inp.click();
 }
 
+/* ---------------- paper bill (bill picture for WhatsApp) ----------------
+   A shop bill is a paper slip, not a chat message. This draws one from the
+   bill data and sends the picture to WhatsApp:
+     - inside the HoH app  -> the app's own share sheet (window.HoHNative)
+     - Android Chrome      -> Web Share with the image file
+     - anything else / PC  -> save the image, open WhatsApp Web
+   Everything is drawn on this device. No service, no internet needed.      */
+var PAPER_SHOP = {
+  phone: '8823002538',
+  address: 'D-01/8, First Floor, Sale Tax Building, Near LIC Office, Sachin Tendulkar Road, City Centre, Gwalior'
+};
+var PAPER_FONT = 'Roboto, "Segoe UI", Arial, sans-serif';
+var PAPER_LOGO = null;
+function paperLogo() {
+  if (PAPER_LOGO) return PAPER_LOGO;
+  try {
+    PAPER_LOGO = new Image();
+    PAPER_LOGO.onload = function () { PAPER_LOGO.ready = true; };
+    PAPER_LOGO.src = HOHLOGO;
+  } catch (e) { PAPER_LOGO = null; }
+  return PAPER_LOGO;
+}
+function paperModel(b) {
+  var m;
+  var c = cust(b.customerId);
+  var rows = (b.items || []).map(function (i) {
+    var qty = Number(i.qty) || 1;
+    var rate = Number(i.price) || 0;
+    return { name: String(i.name || 'Item'), qty: qty, rate: rate, amount: rate * qty, carry: i.kind === 'carry' };
+  });
+  var carry = sumBy(rows.filter(function (r) { return r.carry; }), function (r) { return r.amount; });
+  var work = sumBy(rows.filter(function (r) { return !r.carry; }), function (r) { return r.amount; });
+  m = {
+    no: billNo(b),
+    date: fmtD3(b.date),
+    name: c ? c.name : (b.rowName || 'Walk-in'),
+    phone: c && c.phone ? String(c.phone) : '',
+    rows: rows,
+    carry: carry,
+    work: work,
+    discount: Number(b.discount) || 0,
+    total: billTotal(b),
+    paid: Math.max(0, Number(b.paid) || 0),
+    due: billDue(b),
+    staff: /^staff removed$/i.test(servedName(b)) ? '' : servedName(b),
+    mode: modeLabel(b.mode)
+  };
+  /* a sheet row that could not be split back into items comes as one long
+     "Old udhaar @350, Service, yellow tape, Black tape x2" line - show the
+     parts on their own lines instead of one unreadable row */
+  if (m.rows.length === 1 && (/@\s*\d/.test(m.rows[0].name) || /\s[x\u00d7]\s*\d/.test(m.rows[0].name))) {
+    var bits = String(m.rows[0].name).split(/\s*,\s*/);
+    if (bits.length > 1) {
+      m.rows[0].parts = bits.map(function (t) {
+        return t.replace(/\s*@\s*(\d+(?:\.\d+)?)$/, '  \u20b9$1').replace(/\s*[x\u00d7]\s*(\d+)$/, '  \u00d7$1');
+      });
+      m.rows[0].name = bits[0];
+    }
+  }
+  return m;
+}
+/* one painter, run twice: once to measure the height, once to draw */
+function paperPaint(ctx, m) {
+  var W = 460, PAD = 26, X1 = W - PAD;
+  var INK = '#191914', MUTED = '#7a776c', LINE = '#ded7c6', GREEN = '#1b6b4c', AMBER = '#a9660f', AMBER_BG = '#fbf1dc';
+  var font = function (size, weight) { ctx.font = (weight || '400') + ' ' + size + 'px ' + PAPER_FONT; };
+  var wrap = function (t, maxW, size, weight) {
+    font(size, weight);
+    var words = String(t == null ? '' : t).split(/\s+/).filter(Boolean), out = [], cur = '';
+    words.forEach(function (w) {
+      var t2 = cur ? cur + ' ' + w : w;
+      if (!cur || ctx.measureText(t2).width <= maxW) cur = t2;
+      else { out.push(cur); cur = w; }
+    });
+    if (cur) out.push(cur);
+    return out.length ? out : [''];
+  };
+  var text = function (t, x, y, size, weight, color, align) {
+    font(size, weight); ctx.fillStyle = color || INK; ctx.textAlign = align || 'left';
+    ctx.fillText(String(t), x, y); ctx.textAlign = 'left';
+  };
+  var rule = function (y, color, w) {
+    ctx.fillStyle = color || LINE; ctx.fillRect(PAD, y, W - PAD * 2, w || 1);
+  };
+  var money0 = function (n) { return money(n); };
+  var y = 0;
+
+  /* ---- header: logo + shop name ---- */
+  var logo = paperLogo();
+  if (logo && logo.ready) { try { ctx.drawImage(logo, PAD, 22, 54, 54); } catch (e) {} }
+  else {
+    ctx.fillStyle = GREEN; ctx.fillRect(PAD, 22, 54, 54);
+    text('H', PAD + 27, 22 + 38, 30, '800', '#ffffff', 'center');
+  }
+  text(DB.shop.name || 'House of Hair', PAD + 68, 48, 25, '800', INK);
+  text('Hair Patch & Salon', PAD + 68, 68, 12, '400', MUTED);
+  text('BILL', X1, 32, 11, '700', MUTED, 'right');
+  text(m.no, X1, 52, 14, '700', GREEN, 'right');
+  y = 96;
+  rule(y, GREEN, 2);
+
+  /* ---- bill no / date / mode ---- */
+  y += 26;
+  text('DATE', PAD, y, 10, '700', MUTED);
+  text(m.date, PAD, y + 17, 13, '400', INK);
+  var badge = m.mode;
+  font(11, '700');
+  var bw = ctx.measureText(badge).width + 22;
+  ctx.fillStyle = m.due > 0 ? AMBER_BG : '#eaf2ea';
+  ctx.fillRect(X1 - bw, y - 12, bw, 22);
+  text(badge, X1 - bw / 2, y + 4, 11, '700', m.due > 0 ? AMBER : GREEN, 'center');
+  y += 34;
+
+  /* ---- customer ---- */
+  text('BILL TO', PAD, y, 10, '700', MUTED);
+  y += 20;
+  text(m.name, PAD, y, 17, '700', INK);
+  if (m.phone) { y += 17; text(m.phone, PAD, y, 12, '400', MUTED); }
+  y += 20;
+
+  /* ---- items table ---- */
+  var cQty = 300, cRate = 366, cAmt = X1;
+  var y0 = y;
+  ctx.fillStyle = '#f6f2e6'; ctx.fillRect(PAD, y0, W - PAD * 2, 26);
+  text('ITEM', PAD + 8, y0 + 17, 10, '700', MUTED);
+  text('QTY', cQty, y0 + 17, 10, '700', MUTED, 'right');
+  text('RATE', cRate, y0 + 17, 10, '700', MUTED, 'right');
+  text('AMOUNT', cAmt - 8, y0 + 17, 10, '700', MUTED, 'right');
+  y = y0 + 26;
+  m.rows.forEach(function (r) {
+    if (r.parts) {
+      var ph = 12 + r.parts.length * 17;
+      var py = y + 19;
+      r.parts.forEach(function (t, i) {
+        text(t, PAD + 8, py + i * 17, 13, i === 0 ? '600' : '400', INK);
+      });
+      text(money0(r.amount), cAmt - 8, py, 13, '700', INK, 'right');
+      y += ph;
+      rule(y, LINE, 1);
+      return;
+    }
+    var lines = wrap(r.name, cQty - PAD - 60, 13, r.carry ? '700' : '400');
+    var rh = Math.max(30, 14 + lines.length * 16);
+    if (r.carry) { ctx.fillStyle = AMBER_BG; ctx.fillRect(PAD, y, W - PAD * 2, rh); }
+    var ty = y + 20;
+    lines.forEach(function (ln, i) {
+      text(ln, PAD + 8, ty + i * 16, 13, r.carry ? '700' : '400', r.carry ? AMBER : INK);
+    });
+    if (r.carry) {
+      text('pichle bill se', PAD + 8, ty + lines.length * 16 - 2, 10, '400', AMBER);
+      rh = Math.max(rh, 24 + lines.length * 16);
+    }
+    text(String(r.qty), cQty, ty, 13, '400', r.carry ? AMBER : INK, 'right');
+    text(money0(r.rate), cRate, ty, 13, '400', r.carry ? AMBER : INK, 'right');
+    text(money0(r.amount), cAmt - 8, ty, 13, r.carry ? '700' : '600', r.carry ? AMBER : INK, 'right');
+    y += rh;
+    rule(y, LINE, 1);
+  });
+
+  /* ---- totals ---- */
+  y += 14;
+  var tLab = cRate - 40, tVal = cAmt - 8;
+  var sumLine = function (label, value, opts) {
+    opts = opts || {};
+    text(label, tLab, y, opts.size || 12, opts.weight || '400', opts.color || MUTED, 'right');
+    text(value, tVal, y, opts.size || 13, opts.weight || '600', opts.vcolor || INK, 'right');
+    y += opts.gap || 20;
+  };
+  if (m.carry > 0) {
+    sumLine('Items', money0(m.work));
+    sumLine('Old udhaar', money0(m.carry), { color: AMBER, weight: '700', vcolor: AMBER });
+  } else {
+    sumLine('Items', money0(m.work));
+  }
+  if (m.discount > 0) sumLine('Discount', '-' + money0(m.discount));
+  y += 2; rule(y - 12, LINE, 1);
+  sumLine('TOTAL', money0(m.total), { size: 14, weight: '800', color: INK, vcolor: INK, gap: 24 });
+  sumLine('Received', money0(m.paid));
+  if (m.due > 0) sumLine('Payment due', money0(m.due), { weight: '800', color: AMBER, vcolor: AMBER, gap: 24 });
+  else y += 4;
+
+  /* ---- footer ---- */
+  rule(y, LINE, 1);
+  y += 20;
+  if (m.staff) text('Served by ' + m.staff, PAD, y, 11, '400', MUTED);
+  text('Thank you', X1, y, 11, '700', GREEN, 'right');
+  y += 18;
+  var phone = (DB.shop.phone || PAPER_SHOP.phone);
+  var addr = (DB.shop.address || PAPER_SHOP.address);
+  wrap(addr, W - PAD * 2, 11, '400').forEach(function (ln, i) {
+    text(ln, PAD, y + i * 15, 11, '400', MUTED);
+  });
+  y += Math.max(1, wrap(addr, W - PAD * 2, 11, '400').length) * 15;
+  text(phone, PAD, y + 5, 12, '700', INK);
+  y += 30;
+  ctx.fillStyle = GREEN; ctx.fillRect(0, y, W, 6);
+  return y + 6;
+}
+paperLogo();   /* start loading now so it is ready when he taps */
+function paperBillCanvas(b) {
+  var m = paperModel(b);
+  var probe = document.createElement('canvas').getContext('2d');
+  var h = Math.ceil(paperPaint(probe, m));
+  var S = 2.5;
+  var cv = document.createElement('canvas');
+  cv.width = Math.round(460 * S);
+  cv.height = Math.round(h * S);
+  var ctx = cv.getContext('2d');
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 460, h);
+  paperPaint(ctx, m);
+  return cv;
+}
+function paperBillDataUrl(b) { return paperBillCanvas(b).toDataURL('image/png'); }
+function paperBillName(b) { return 'House-of-Hair-bill-' + String(b.no || 0).padStart(4, '0') + '.png'; }
+function dataUrlToBlob(u) {
+  var bin = atob(String(u).split(',')[1] || '');
+  var arr = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: 'image/png' });
+}
+function paperBillCaption(b) {
+  var m = paperModel(b);
+  return DB.shop.name + ' - ' + m.no + '\n' + m.name + ' - ' + money(m.total) +
+    (m.due > 0 ? '\nDue ' + money(m.due) : '');
+}
+function paperBillSave(b) {
+  var url = paperBillDataUrl(b);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = paperBillName(b);
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  return url;
+}
+/* the button on the bill screen */
+function paperBillSend(id) {
+  var b = DB.bills.filter(function (x) { return x.id === id; })[0];
+  if (!b) { toast('Bill not found'); return; }
+  var url;
+  try { url = paperBillDataUrl(b); }
+  catch (e) { toast('Bill ki photo nahi ban payi - dobara try karo'); return; }
+  if (url.indexOf('data:image/png') !== 0) { toast('Bill ki photo nahi ban payi'); return; }
+  var ua = navigator.userAgent || '';
+  var mobile = /Android|iPhone|iPad|iPod|Windows Phone/i.test(ua);
+  var inApp = /HoHOwnerApp/i.test(ua);
+  var fname = paperBillName(b);
+
+  /* 1. the HoH app itself (it has its own share sheet) */
+  if (window.HoHNative && typeof window.HoHNative.shareImage === 'function') {
+    try { window.HoHNative.shareImage(url.split(',')[1], fname, paperBillCaption(b)); return; }
+    catch (e) { /* fall through to the browser paths */ }
+  }
+  /* 2. phone browser: the phone's own share sheet, WhatsApp in the list */
+  if (mobile && navigator.share && navigator.canShare) {
+    var file = null;
+    try { file = new File([dataUrlToBlob(url)], fname, { type: 'image/png' }); } catch (e) { file = null; }
+    var ok = false;
+    try { ok = !!file && navigator.canShare({ files: [file] }); } catch (e) { ok = false; }
+    if (ok) {
+      navigator.share({ files: [file], text: paperBillCaption(b) }).catch(function (err) {
+        if (err && err.name === 'AbortError') return;   /* he closed the share sheet himself */
+        paperBillFallback(b, url, inApp);
+      });
+      return;
+    }
+  }
+  /* 3. PC, or a browser without file sharing */
+  paperBillFallback(b, url, inApp);
+}
+function paperBillFallback(b, url, inApp) {
+  var saved = false;
+  if (!inApp) {
+    try {
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = paperBillName(b);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      saved = true;
+    } catch (e) { saved = false; }
+  }
+  var m = paperModel(b);
+  var phone = String(m.phone || '').replace(/\D/g, '');
+  if (phone.length === 10) phone = '91' + phone;
+  var mobile = /Android|iPhone|iPad|iPod|Windows Phone/i.test(navigator.userAgent || '');
+  var waUrl = mobile ? ('https://wa.me/' + (phone || '')) : ('https://web.whatsapp.com/send' + (phone ? '?phone=' + phone : ''));
+  var msg = inApp
+    ? 'Bill ki photo neeche hai. WhatsApp khol ke customer ko ye photo bhej do.'
+    : saved
+      ? 'Bill ki photo save ho gayi (Downloads). WhatsApp khol ke us chat me photo attach kar do.'
+      : 'Bill ki photo neeche hai - save karke WhatsApp me bhej do.';
+  openSheet('<div class="sheet-title">Paper bill taiyar hai</div>' +
+    '<div class="tiny muted" style="margin-bottom:12px;line-height:1.5">' + esc(msg) + '</div>' +
+    '<img src="' + url + '" alt="Bill" style="width:100%;border:1px solid var(--line);border-radius:10px;display:block">' +
+    '<div class="spacer"></div>' +
+    '<button class="btn btn-gold btn-full" data-act="paper-wa" data-url="' + esc(waUrl) + '">WhatsApp kholo</button>' +
+    '<button class="btn btn-full btn-full" style="margin-top:10px" data-act="paper-save" data-id="' + b.id + '">Photo dobara save karo</button>' +
+    '<div class="spacer"></div><button class="btn btn-full" data-act="close-sheet">Band karo</button>');
+}
+
 /* ---------------- whatsapp + copy ---------------- */
 function waOpen(phone, text) {
   var p = String(phone || '').replace(/\D/g, '');
@@ -2365,6 +2670,18 @@ var ACTIONS = {
   'sub-mode': function (el) { UI.sell.mode = el.dataset.m; sheetSellSub(); },
   'save-sub': function () { saveSub(); },
   'pack-toggle': function () { togglePack(); },
+  'paper-bill': function (el) { paperBillSend(el.dataset.id); },
+  'paper-save': function (el) {
+    var b = DB.bills.filter(function (x) { return x.id === el.dataset.id; })[0];
+    if (!b) return;
+    try { paperBillSave(b); toast('Bill ki photo save ho gayi'); } catch (e) { toast('Save nahi hui - dobara try karo'); }
+  },
+  'paper-wa': function (el) {
+    var u = el.dataset.url || '';
+    var w = null;
+    try { w = window.open(u, '_blank'); } catch (e) { w = null; }
+    if (!w) toast('WhatsApp khul nahi paya - browser me kholo');
+  },
   'wa-bill': function (el) {
     var b = DB.bills.filter(function (x) { return x.id === el.dataset.id; })[0];
     var c = cust(b.customerId);
@@ -2678,6 +2995,8 @@ document.addEventListener('input', function (e) {
   else if (k === 'note') { var c = cust(el.dataset.id); if (c) { c.note = el.value; save(); } }
   else if (k === 'shop-name') { DB.shop.name = el.value; save(); }
   else if (k === 'shop-city') { DB.shop.city = el.value; save(); }
+  else if (k === 'shop-phone') { DB.shop.phone = el.value; save(); }
+  else if (k === 'shop-address') { DB.shop.address = el.value; save(); }
   else if (k === 'sub-date') { if (UI.sell && el.value) { UI.sell.startDate = el.value; sheetSellSub(); } }
   else if (k === 'staff-sal') {
     var sv = Math.max(0, Number(String(el.value || '').replace(/[^\d.]/g, '')) || 0);
@@ -4648,7 +4967,9 @@ function settingsHTML() {
     '<div class="bar-sub">Shop, staff, rates, sheet</div></div></div>';
   h += '<div class="wrap"><div class="card">' +
     '<div class="field"><label>Shop name</label><input data-inp="shop-name" value="' + esc(DB.shop.name) + '"></div>' +
-    '<div class="field" style="margin-bottom:0"><label>City</label><input data-inp="shop-city" value="' + esc(DB.shop.city) + '"></div>' +
+    '<div class="field"><label>City</label><input data-inp="shop-city" value="' + esc(DB.shop.city) + '"></div>' +
+    '<div class="field"><label>Shop phone (bill pe chhapta hai)</label><input data-inp="shop-phone" inputmode="tel" value="' + esc(DB.shop.phone || '') + '" placeholder="8823002538"></div>' +
+    '<div class="field" style="margin-bottom:0"><label>Shop address (bill pe chhapta hai)</label><input data-inp="shop-address" value="' + esc(DB.shop.address || '') + '" placeholder="Near LIC Office, City Centre, Gwalior"></div>' +
     '</div></div>';
 
   h += '<div class="sect"><span class="label">Shop sheet</span></div><div class="wrap"><div class="card">' +
