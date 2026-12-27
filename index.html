@@ -988,8 +988,8 @@ function draftCarry() {
 }
 function hohCarrySync() {
   var d = billDraft();
+  if (d.id) return;                       /* editing a saved bill: it keeps exactly what was saved */
   d.items = d.items.filter(function (i) { return i.kind !== 'carry'; });
-  if (d.id) return;                       /* editing a saved bill: already settled once */
   var c = d.customerId ? cust(d.customerId) : null;
   if (!c) return;
   var due = 0;
@@ -1136,7 +1136,8 @@ function billHTML() {
   h += '</div></div>';
   h += '<div style="height:26px"></div>';
 
-  var ready = d.customerId && d.items.length > 0;
+  /* a bill needs at least one real item - the carried udhaar alone is not a bill */
+  var ready = d.customerId && d.items.some(function (i) { return i.kind !== 'carry'; });
   h += '<div class="foot"><div style="flex:1"><div class="k">Total</div><div class="v" id="t-foot">' + money(draftTotal()) + '</div></div>' +
     (d.id ? '<button class="btn" style="color:var(--red);border-color:rgba(168,69,42,.35)" data-act="del-bill" data-id="' + d.id + '">Delete</button>' : '') +
     '<button class="btn btn-gold" data-act="savebill"' + (ready ? '' : ' disabled') + '>' + (d.id ? 'Save changes' : 'Save bill') + '</button></div>';
