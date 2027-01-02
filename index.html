@@ -2970,6 +2970,12 @@ document.addEventListener('click', function (e) {
 });
 document.addEventListener('change', function (e) {
   if (e.target && e.target.id === 'sp-staff') { sheetStaffPay(e.target.value); return; }
+  if (e.target && (e.target.id === 'st-mmonth' || e.target.id === 'st-myear')) {
+    var sm = String((($id('st-myear') || {}).value || '')) + '-' + String((($id('st-mmonth') || {}).value || ''));
+    if (/^\d{4}-\d{2}$/.test(sm)) { HOH.staffMonth = sm; HOH.staffDay = ''; render(); }
+    return;
+  }
+  if (e.target && e.target.id === 'st-day') { HOH.staffDay = String(e.target.value || '').slice(0, 10); render(); return; }
   if (e.target && e.target.id === 'sf-role') {
     var isOwn = e.target.value === 'owner';
     var box = $id('sf-pcts'); if (box) box.style.display = isOwn ? 'none' : '';
@@ -3068,6 +3074,10 @@ var HOH = {
   stock: [],
   buy: [],
   staffData: null,
+  staffMonths: {},        /* 'YYYY-MM' -> the staff payload for that month */
+  staffFetching: {},      /* months being fetched right now */
+  staffMonth: '',         /* month picked in the Staff screen */
+  staffDay: '',           /* one day picked inside that month */
   bookings: [],
   plans: [],
   busy: false
@@ -3434,7 +3444,13 @@ function hohSync(opts) {
     if (subs && subs.ok) HOH.subs = subs.rows || [];
     if (ud && ud.ok) HOH.udhaar = ud.rows || [];
     if (st && st.ok) { HOH.stock = st.rows || []; HOH.buy = st.buy || []; }
-    if (stf && stf.ok) HOH.staffData = stf;
+    if (stf && stf.ok) {
+      HOH.staffData = stf;
+      HOH.staffMonths[month] = stf;
+      /* the month he is looking at is fetched fresh next time the Staff screen opens */
+      var lookM = String(HOH.staffMonth || '');
+      if (lookM && lookM !== month) delete HOH.staffMonths[lookM];
+    }
     if (pl && pl.plans) HOH.plans = pl.plans || [];
     return hohPool(need, 6, function (iso) {
       return hohGet('visits', 'date=' + iso).then(function (r) {
@@ -4725,68 +4741,191 @@ function sheetSubVisit() {
 }
 
 /* ---------------- staff ---------------- */
+/* ---------------- staff: month and day ---------------- */
+var HOH_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function hohMonthOf(iso) { return String(iso || '').slice(0, 7); }
+function hohThisMonth() { return todayISO().slice(0, 7); }
+function hohMonthName(m) {
+  var p = String(m || '').split('-');
+  var i = (Number(p[1]) || 1) - 1;
+  return (HOH_MONTH_FULL[i] || '') + ' ' + (p[0] || '');
+}
+function hohMonthMove(m, n) {
+  var p = String(m || hohThisMonth()).split('-');
+  var d = new Date(Number(p[0]), (Number(p[1]) || 1) - 1 + (Number(n) || 0), 1);
+  return isoOf(d).slice(0, 7);
+}
+function hohMonthEnd(m, curM) {
+  if (m === curM) return todayISO();
+  var p = String(m || curM).split('-');
+  return isoOf(new Date(Number(p[0]), Number(p[1]) || 1, 0));
+}
+function hohStaffMonth() {
+  var m = String(HOH.staffMonth || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(m) || m > hohThisMonth()) m = hohThisMonth();
+  return m;
+}
+/* one month of the work log; null while it is still coming from the sheet */
+function hohStaffRowsIn(m) {
+  var d = HOH.staffMonths[m];
+  if (!d) return null;
+  return (d.rows || []).filter(function (r) { return hohMonthOf(r.date) === m; });
+}
+function hohStaffMonthLoad(m) {
+  if (HOH.mock || HOH.staffMonths[m] || HOH.staffFetching[m]) return;
+  HOH.staffFetching[m] = 1;
+  var done = function (r) {
+    HOH.staffFetching[m] = 0;
+    HOH.staffMonths[m] = (r && r.ok) ? r : { ok: false, rows: [] };
+    if (UI.route === 'staff') render();
+  };
+  hohGet('staff', 'month=' + m).then(done).catch(function () { done(null); });
+}
 function staffHTML() {
-  var sd = HOH.staffData || { names: [], rates: {}, work: 0, commission: 0, summary: [], rows: [] };
-  var audit = hohStaffAudit();
-  var logRows = audit.rows.filter(function (r) { return !audit.dupIds[String(r.id)]; });
-  var logComm = logRows.reduce(function (a, r) { return a + (Number(r.commission) || 0); }, 0);
-  var logWork = logRows.reduce(function (a, r) { return a + (Number(r.amount) || 0); }, 0);
+  var curM = hohThisMonth();
+  var m = hohStaffMonth();
+  var isCur = (m === curM);
+  var day = String(HOH.staffDay || '').slice(0, 10);
+  if (day && hohMonthOf(day) !== m) day = '';
+  var pack = HOH.staffMonths[m] || null;
+  var rows = hohStaffRowsIn(m);
+  if (!rows && isCur && HOH.staffData) rows = (HOH.staffData.rows || []);
+  if (!rows) hohStaffMonthLoad(m);
+  var loading = (rows == null);
+  rows = rows || [];
+  var failed = !!(pack && pack.ok === false && !isCur);
+  var names = (pack && pack.names && pack.names.length) ? pack.names : ((HOH.staffData && HOH.staffData.names) || []);
+  if (!names.length) names = DB.staff.map(function (s) { return s.name; });
+
+  var scope = day ? rows.filter(function (r) { return String(r.date || '').slice(0, 10) === day; }) : rows;
+  var workSum = 0, commSum = 0;
+  scope.forEach(function (r) { workSum += Number(r.amount) || 0; commSum += Number(r.commission) || 0; });
+  var monthComm = 0;
+  rows.forEach(function (r) { monthComm += Number(r.commission) || 0; });
+
+  var h = '<div class="page-hd"><div class="page-hd-row"><h1 class="page-title">Staff</h1>' +
+    '<button class="btn btn-gold btn-sm" data-act="hoh-log-work">+ Log work</button></div>' +
+    '<div class="page-sub">' + names.length + ' staff &middot; ' + hohMonthName(m) + ' &middot; ' +
+    '<button class="link-gold" data-act="go" data-route="report">Report</button></div></div>';
+
+  /* ---- month picker: arrows, last six months, any month ---- */
+  var chips = '';
+  for (var i = 0; i < 6; i++) {
+    var mm = hohMonthMove(curM, -i);
+    chips += '<button class="chip' + (mm === m ? ' on' : '') + '" data-act="staff-month-set" data-m="' + mm + '">' +
+      MONTHS[Number(mm.slice(5, 7)) - 1] + " '" + mm.slice(2, 4) + '</button>';
+  }
+  h += '<div class="wrap"><div class="card">' +
+    '<div style="display:flex;align-items:center;gap:8px">' +
+    '<button class="btn btn-sm" style="padding:9px 16px;font-size:19px;line-height:1" data-act="staff-month-move" data-n="-1" aria-label="Pichla mahina">&lsaquo;</button>' +
+    '<div style="flex:1;text-align:center;min-width:0"><div style="font-weight:800;font-size:18px">' + hohMonthName(m) + '</div>' +
+    '<div class="tiny muted">' + (isCur ? 'is mahine ka kaam' : 'purana mahina') + '</div></div>' +
+    '<button class="btn btn-sm" style="padding:9px 16px;font-size:19px;line-height:1' + (isCur ? ';opacity:.3' : '') + '" data-act="staff-month-move" data-n="1"' + (isCur ? ' disabled' : '') + ' aria-label="Agla mahina">&rsaquo;</button>' +
+    '</div>' +
+    '<div class="chips tight" style="margin-top:14px">' + chips + '</div>' +
+    '<div class="field" style="margin:16px 0 0"><label>Koi bhi mahina</label>' +
+    '<div style="display:flex;gap:8px">' +
+    '<select id="st-mmonth" style="flex:1">' + MONTHS.map(function (n, ix) {
+      return '<option value="' + ('0' + (ix + 1)).slice(-2) + '"' + ((ix + 1) === Number(m.slice(5, 7)) ? ' selected' : '') + '>' + HOH_MONTH_FULL[ix] + '</option>';
+    }).join('') + '</select>' +
+    '<select id="st-myear" style="flex:0 0 118px">' + (function () {
+      var cy = Number(curM.slice(0, 4)), out = '';
+      for (var y = cy; y >= cy - 3; y--) out += '<option value="' + y + '"' + (String(y) === m.slice(0, 4) ? ' selected' : '') + '>' + y + '</option>';
+      return out;
+    })() + '</select></div></div>' +
+    '<div class="field" style="margin:12px 0 0"><label>Ek din dekho</label>' +
+    '<div style="display:flex;gap:8px;align-items:center">' +
+    '<input id="st-day" type="date" style="flex:1" value="' + (day || '') + '" min="' + m + '-01" max="' + hohMonthEnd(m, curM) + '">' +
+    (day ? '<button class="btn btn-sm" data-act="staff-day-clear">Poora mahina</button>' : '') +
+    '</div></div></div></div>';
+
+  if (loading) {
+    h += '<div class="wrap" style="margin-top:14px"><div class="card"><div class="empty" style="padding:16px 0 6px">' +
+      hohMonthName(m) + ' ka kaam aa raha hai...</div>' +
+      '<div class="tiny muted">Sheet se load ho raha hai.</div></div></div>';
+    return h;
+  }
+  if (failed) {
+    h += '<div class="wrap" style="margin-top:14px"><div class="card"><div class="empty" style="padding:16px 0 6px">' +
+      hohMonthName(m) + ' sheet se nahi aaya.</div>' +
+      '<div class="tiny muted">Net check karo, phir dobara try karo.</div>' +
+      '<button class="btn btn-gold btn-full" style="margin-top:12px" data-act="staff-month-retry">Dobara try karo</button></div></div>';
+    return h;
+  }
+
+  /* ---- totals for the month (or the one day) ---- */
+  var head = day ? ('Commission &middot; ' + hohD(day)) : ('Commission &middot; ' + hohMonthName(m));
+  h += '<div class="wrap"><div class="card gold"><div class="label">' + head + '</div>' +
+    '<div class="big-num">' + money(commSum) + '</div>';
+  if (day) {
+    h += '<div class="strip"><div><div class="k">Kaam</div><div class="v">' + scope.length + '</div></div>' +
+      '<div><div class="k">Work</div><div class="v">' + money(workSum) + '</div></div>' +
+      '<div><div class="k">Mahina</div><div class="v">' + money(monthComm) + '</div></div></div>' +
+      '<div class="tiny muted" style="margin-top:10px">Poora ' + hohMonthName(m) + ': ' + rows.length + ' kaam &middot; ' + money(monthComm) + ' commission</div>';
+  } else {
+    var salSum0 = 0;
+    var seen0 = {};
+    rows.forEach(function (r) { var k = hohSalKey(r.staff); if (!seen0[k]) { seen0[k] = 1; salSum0 += hohSalOf(r.staff); } });
+    Object.keys(DB.salaries || {}).forEach(function (k) {
+      if (seen0[k]) return;
+      var sl = DB.salaries[k];
+      if (sl && Number(sl.amount)) { seen0[k] = 1; salSum0 += Number(sl.amount); }
+    });
+    h += '<div class="strip"><div><div class="k">Salary</div><div class="v">' + money(salSum0) + '</div></div>' +
+      '<div><div class="k">Salary + commission</div><div class="v">' + money(salSum0 + monthComm) + '</div></div></div>' +
+      '<div class="tiny muted" style="margin-top:10px">' + rows.length + ' kaam &middot; ' + money(workSum) + ' work logged in ' + hohMonthName(m) + '</div>';
+  }
+  h += '</div></div>';
+
+  /* ---- per staff: salary + that month's commission ---- */
   var byStaff = {};
-  logRows.forEach(function (r) {
+  scope.forEach(function (r) {
     var k = String(r.staff || '').toLowerCase();
     var o = byStaff[k] || (byStaff[k] = { staff: r.staff, jobs: 0, work: 0, commission: 0 });
     o.jobs++; o.work += Number(r.amount) || 0; o.commission += Number(r.commission) || 0;
   });
-  var summary = Object.keys(byStaff).map(function (k) { return byStaff[k]; });
-  var h = '<div class="page-hd"><div class="page-hd-row"><h1 class="page-title">Staff</h1>' +
-    '<button class="btn btn-gold btn-sm" data-act="hoh-log-work">+ Log work</button></div>' +
-    '<div class="page-sub">' + (sd.names || []).length + ' staff &middot; ' + MONTHS[new Date().getMonth()] + ' &middot; ' +
-    '<button class="link-gold" data-act="go" data-route="report">Report</button></div></div>';
-
-  var payRows = summary.map(function (x) {
+  var payRows = Object.keys(byStaff).map(function (k) {
+    var x = byStaff[k];
     return { name: x.staff, jobs: x.jobs, work: x.work, commission: x.commission, salary: hohSalOf(x.staff) };
   });
-  Object.keys(DB.salaries || {}).forEach(function (k) {
-    if (payRows.some(function (r) { return hohSalKey(r.name) === k; })) return;
-    var sl = DB.salaries[k];
-    if (!sl || !Number(sl.amount)) return;
-    payRows.push({ name: sl.name || k, jobs: 0, work: 0, commission: 0, salary: Number(sl.amount) });
-  });
+  if (!day) {
+    Object.keys(DB.salaries || {}).forEach(function (k) {
+      if (payRows.some(function (r) { return hohSalKey(r.name) === k; })) return;
+      var sl = DB.salaries[k];
+      if (!sl || !Number(sl.amount)) return;
+      payRows.push({ name: sl.name || k, jobs: 0, work: 0, commission: 0, salary: Number(sl.amount) });
+    });
+  }
   payRows.sort(function (a, b) { return (b.salary + b.commission) - (a.salary + a.commission); });
-  var salSum = payRows.reduce(function (a, r) { return a + r.salary; }, 0);
-
-  h += '<div class="wrap"><div class="card gold"><div class="label">Commission this month</div>' +
-    '<div class="big-num">' + money(logComm) + '</div>' +
-    '<div class="strip"><div><div class="k">Salary</div><div class="v">' + money(salSum) + '</div></div>' +
-    '<div><div class="k">Salary + commission</div><div class="v">' + money(salSum + logComm) + '</div></div></div>' +
-    '<div class="tiny muted" style="margin-top:10px">' + logRows.length + ' kaam &middot; ' + money(logWork) + ' work logged this month</div></div></div>';
-
-  h += '<div class="sect"><span class="label">Salary + commission</span><span class="tiny muted">tap a name to set salary</span></div><div class="wrap"><div class="list">';
-  if (!payRows.length) h += '<div class="empty">No staff yet - tap Set salary below.</div>';
+  h += '<div class="sect"><span class="label">' + (day ? 'Staff &middot; ' + hohD(day) : 'Salary + commission') + '</span>' +
+    '<span class="tiny muted">' + (day ? 'us din ka' : 'tap a name to set salary') + '</span></div><div class="wrap"><div class="list">';
+  if (!payRows.length) h += '<div class="empty">' + hohMonthName(m) + ' me koi kaam nahi hai.</div>';
   payRows.forEach(function (x) {
     h += '<button class="row" data-act="staff-pay" data-name="' + esc(x.name) + '"><span class="av">' + initials(x.name) + '</span>' +
       '<span class="row-main"><span class="row-name">' + esc(x.name) + '</span>' +
-      '<span class="row-sub">Salary ' + money(x.salary) + ' + commission ' + money(x.commission) + '</span></span>' +
-      '<span class="row-right"><span class="row-amt gold">' + money(x.salary + x.commission) + '</span></span></button>';
+      '<span class="row-sub">' + (day ? (x.jobs + ' kaam &middot; ' + money(x.work)) : ('Salary ' + money(x.salary) + ' + commission ' + money(x.commission))) + '</span></span>' +
+      '<span class="row-right"><span class="row-amt gold">' + money(day ? x.commission : (x.salary + x.commission)) + '</span></span></button>';
   });
   h += '</div></div>';
-  h += '<div class="wrap" style="margin-top:10px"><button class="btn btn-full" data-act="staff-pay" data-name="">+ Set salary</button></div>';
+  if (!day) h += '<div class="wrap" style="margin-top:10px"><button class="btn btn-full" data-act="staff-pay" data-name="">+ Set salary</button></div>';
 
-  h += '<div class="sect"><span class="label">Work log</span><span class="tiny muted">' + logRows.length + '</span></div>';
-  /* newest day at the top, oldest at the bottom, one heading per day */
+  /* ---- work log of that month, newest day on top ---- */
+  h += '<div class="sect"><span class="label">Work log &middot; ' + (day ? hohD(day) : hohMonthName(m)) + '</span>' +
+    '<span class="tiny muted">' + scope.length + '</span></div>';
   var byDate = {};
-  logRows.forEach(function (r) {
+  scope.forEach(function (r) {
     var d = String(r.date || '').slice(0, 10);
     (byDate[d] || (byDate[d] = [])).push(r);
   });
   var datesDesc = Object.keys(byDate).sort().reverse();
   h += '<div class="wrap">';
-  if (!logRows.length) h += '<div class="list"><div class="empty">Nothing logged this month. Tap + Log work.</div></div>';
+  if (!scope.length) h += '<div class="list"><div class="empty">' + (day ? 'Us din koi kaam nahi.' : (hohMonthName(m) + ' me kuch logged nahi.')) + '</div></div>';
   datesDesc.forEach(function (d) {
     var dayRows = byDate[d].slice().sort(function (a, b) { return Number(b.id) - Number(a.id); });
     var dayComm = dayRows.reduce(function (t, r) { return t + (Number(r.commission) || 0); }, 0);
     h += '<div class="sect" style="margin-left:0;margin-right:0"><span class="label">' + hohD(d) + '</span>' +
-      '<span class="tiny muted">' + dayRows.length + ' kaam &middot; ' + money(dayComm) + '</span></div>';
+      '<span class="tiny muted">' + dayRows.length + ' kaam &middot; ' + money(dayComm) +
+      (day ? '' : ' &middot; <button class="link-gold" data-act="staff-day-set" data-d="' + d + '">din dekho</button>') + '</span></div>';
     h += '<div class="list">';
     dayRows.forEach(function (x) {
       var cl = hohStaffClient(x);
@@ -4801,9 +4940,12 @@ function staffHTML() {
   });
   h += '</div>';
 
+  /* ---- repairs only make sense on the current month ---- */
+  var audit = hohStaffAudit();
+  var logRows = audit.rows.filter(function (r) { return !audit.dupIds[String(r.id)]; });
   var miss = audit.noStaff;
   var fixable = audit.dups.length + audit.missing.length;
-  if (fixable || miss.length) {
+  if (isCur && !day && (fixable || miss.length)) {
     h += '<div class="sect"><span class="label">Theek karna hai</span><span class="tiny muted">' + (fixable + miss.length) + '</span></div>';
     h += '<div class="wrap"><div class="card tint">';
     if (fixable) {
@@ -4817,7 +4959,7 @@ function staffHTML() {
     if (miss.length) {
       h += '<div class="tiny" style="color:var(--amber);font-weight:800;margin-top:' + (fixable ? '14px' : '0') + '">' + miss.length + ' purani entries me staff ka naam nahi hai</div>' +
         '<div class="tiny muted" style="margin-top:6px">Naam chuno - commission usi din ka ban jayega.</div>' +
-        '<div class="pillrow">' + (sd.names || []).map(function (n) {
+        '<div class="pillrow">' + ((HOH.staffData && HOH.staffData.names) || []).map(function (n) {
           return '<button class="btn btn-sm btn-ghost-gold" data-act="hoh-fix-all-staff" data-name="' + esc(n) + '">Sab pe ' + esc(n) + '</button>';
         }).join('') + '</div>';
     }
@@ -4834,6 +4976,7 @@ function staffHTML() {
     }
   }
 
+  /* ---- salary and advance ---- */
   h += '<div class="sect"><span class="label">Salary &amp; advance</span><button class="link-gold" data-act="add-advance">+ Add</button></div>';
   h += '<div class="wrap"><div class="list">';
   var adv = DB.advances.slice().sort(function (a, b) { return String(a.date) < String(b.date) ? 1 : -1; }).slice(0, 20);
@@ -5216,6 +5359,15 @@ ACTIONS['hoh-wa-buy'] = function () {
   waOpen('', text);
 };
 ACTIONS['hoh-log-work'] = function () { sheetLogWork(); };
+ACTIONS['staff-month-set'] = function (el) { HOH.staffMonth = String(el.dataset.m || '').slice(0, 7); HOH.staffDay = ''; render(); };
+ACTIONS['staff-month-move'] = function (el) {
+  var m = hohMonthMove(hohStaffMonth(), Number(el.dataset.n) || 0);
+  if (m > hohThisMonth()) return;
+  HOH.staffMonth = m; HOH.staffDay = ''; render();
+};
+ACTIONS['staff-day-set'] = function (el) { HOH.staffDay = String(el.dataset.d || '').slice(0, 10); render(); };
+ACTIONS['staff-day-clear'] = function () { HOH.staffDay = ''; render(); };
+ACTIONS['staff-month-retry'] = function () { var m = hohStaffMonth(); delete HOH.staffMonths[m]; render(); };
 ACTIONS['hoh-save-work'] = function () {
   var staff = $id('lw-staff').value;
   var svc = ($id('lw-svc').value || '').trim();
